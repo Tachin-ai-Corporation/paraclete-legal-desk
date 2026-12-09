@@ -174,9 +174,14 @@ async function main() {
             fields: {
               installed: { booleanValue: true },
               label: { stringValue: "Legal Desk" },
+              status: { stringValue: "ready" },
+              version: { stringValue: "0.1.0" },
               url: { stringValue: process.env.UI_URL },
+              default_url: { stringValue: process.env.UI_URL },
               worker_url: { stringValue: process.env.WORKER_URL },
-              custom_domain: { nullValue: null }
+              api_url: { stringValue: process.env.WORKER_URL },
+              custom_domain: { nullValue: null },
+              updated_at: { stringValue: new Date().toISOString() }
             }
           }
         }
