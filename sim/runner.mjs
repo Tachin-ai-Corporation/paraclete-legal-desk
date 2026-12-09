@@ -191,6 +191,7 @@ export async function runSimulation(args, deps = {}) {
     repoRoot: sim.repoRoot,
     department: args.department,
     gcpToken,
+    getGcpToken: (force) => sim.getAccessToken(force),
     projectId: instance.PROJECT_ID,
     workspaceAccount,
   });
@@ -266,7 +267,7 @@ export async function runSimulation(args, deps = {}) {
     const [obls, auditVerify, afterSnaps] = await Promise.all([
       deskRequest({ workerUrl, getToken, path: `/api/v1/obligations?matterId=${encodeURIComponent(matterId)}` }),
       deskRequest({ workerUrl, getToken, path: '/api/v1/audit/verify' }),
-      snapshotFixturesMap({ docs: fixtures.docs, token: fixtures.token }),
+      snapshotFixturesMap({ docs: fixtures.docs, token: fixtures.token, getToken: fixtures.getToken }),
     ]);
 
     const scored = scoreScenarioResult({

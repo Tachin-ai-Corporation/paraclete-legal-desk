@@ -103,24 +103,34 @@ async function createAndPopulateSheet(token, title, headers, rows, fetchImpl = f
   return sheetId;
 }
 
-export async function snapshotDriveFile(token, fileId, fetchImpl = fetch) {
-  const metaRes = await fetchImpl(
+export async function snapshotDriveFile(tokenOrGetToken, fileId, fetchImpl = fetch) {
+  const resolveTok = async (force = false) =>
+    typeof tokenOrGetToken === 'function' ? tokenOrGetToken(force) : tokenOrGetToken;
+  let tok = await resolveTok(false);
+  let metaRes = await fetchImpl(
     `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=id,name,mimeType,modifiedTime,version`,
-    { headers: { Authorization: `Bearer ${token}` } },
+    { headers: { Authorization: `Bearer ${tok}` } },
   );
+  if (metaRes.status === 401 && typeof tokenOrGetToken === 'function') {
+    tok = await resolveTok(true);
+    metaRes = await fetchImpl(
+      `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=id,name,mimeType,modifiedTime,version`,
+      { headers: { Authorization: `Bearer ${tok}` } },
+    );
+  }
   if (!metaRes.ok) throw new Error(`Snapshot Drive metadata failed for ${fileId} (${metaRes.status})`);
   const meta = await metaRes.json();
   let textHash = '';
   if (meta.mimeType === 'application/vnd.google-apps.document') {
     const expRes = await fetchImpl(
       `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}/export?mimeType=text/plain`,
-      { headers: { Authorization: `Bearer ${token}` } },
+      { headers: { Authorization: `Bearer ${tok}` } },
     );
     if (expRes.ok) textHash = sha256(await expRes.text());
   } else if (meta.mimeType === 'application/vnd.google-apps.spreadsheet') {
     const expRes = await fetchImpl(
       `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}/export?mimeType=text/csv`,
-      { headers: { Authorization: `Bearer ${token}` } },
+      { headers: { Authorization: `Bearer ${tok}` } },
     );
     if (expRes.ok) textHash = sha256(await expRes.text());
   }
@@ -137,17 +147,23 @@ export async function ensureDepartmentFixtures({
   repoRoot,
   department,
   gcpToken,
+  getGcpToken = null,
   projectId,
   workspaceAccount,
   dwdSigner,
   fetchImpl = fetch,
 }) {
-  const token = await mintDwdToken({
-    gcpToken,
-    dwdSigner: dwdSigner || `paraclete-dwd@${projectId}.iam.gserviceaccount.com`,
-    workspaceAccount,
-    fetchImpl,
-  });
+  const signer = dwdSigner || `paraclete-dwd@${projectId}.iam.gserviceaccount.com`;
+  let cachedDwd = '';
+  let cachedAt = 0;
+  const getDwdToken = async (forceRefresh = false) => {
+    if (!forceRefresh && cachedDwd && Date.now() - cachedAt < 45 * 60_000) return cachedDwd;
+    const gcp = getGcpToken ? await getGcpToken(forceRefresh) : gcpToken;
+    cachedDwd = await mintDwdToken({ gcpToken: gcp, dwdSigner: signer, workspaceAccount, fetchImpl });
+    cachedAt = Date.now();
+    return cachedDwd;
+  };
+  const token = await getDwdToken(false);
 
   const file = stateFilePath(repoRoot, department);
   const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { docs: {} };
@@ -158,41 +174,42 @@ export async function ensureDepartmentFixtures({
     let id = state.docs[item.key];
     if (id) {
       try {
-        snapshots[id] = await snapshotDriveFile(token, id, fetchImpl);
+        snapshots[id] = await snapshotDriveFile(getDwdToken, id, fetchImpl);
         continue;
       } catch {
         id = null;
       }
     }
-    id = await createAndPopulateDoc(token, item.title, item.content, fetchImpl);
+    id = await createAndPopulateDoc(await getDwdToken(), item.title, item.content, fetchImpl);
     state.docs[item.key] = id;
-    snapshots[id] = await snapshotDriveFile(token, id, fetchImpl);
+    snapshots[id] = await snapshotDriveFile(getDwdToken, id, fetchImpl);
   }
 
   for (const sheet of WORKSPACE_SHEETS) {
     let id = state.docs[sheet.key];
     if (id) {
       try {
-        snapshots[id] = await snapshotDriveFile(token, id, fetchImpl);
+        snapshots[id] = await snapshotDriveFile(getDwdToken, id, fetchImpl);
         continue;
       } catch {
         id = null;
       }
     }
-    id = await createAndPopulateSheet(token, sheet.title, sheet.headers, sheet.rows, fetchImpl);
+    id = await createAndPopulateSheet(await getDwdToken(), sheet.title, sheet.headers, sheet.rows, fetchImpl);
     state.docs[sheet.key] = id;
-    snapshots[id] = await snapshotDriveFile(token, id, fetchImpl);
+    snapshots[id] = await snapshotDriveFile(getDwdToken, id, fetchImpl);
   }
 
   mkdirSync(join(repoRoot, '.local', 'sim'), { recursive: true });
   writeFileSync(file, `${JSON.stringify({ ...state, updatedAt: new Date().toISOString() }, null, 2)}\n`);
-  return { docs: state.docs, snapshots, token };
+  return { docs: state.docs, snapshots, token, getToken: getDwdToken };
 }
 
-export async function snapshotFixturesMap({ docs = {}, token, fetchImpl = fetch }) {
+export async function snapshotFixturesMap({ docs = {}, token, getToken = null, fetchImpl = fetch }) {
   const out = {};
+  const tokSource = getToken || token;
   for (const id of Object.values(docs)) {
-    if (id) out[id] = await snapshotDriveFile(token, id, fetchImpl);
+    if (id) out[id] = await snapshotDriveFile(tokSource, id, fetchImpl);
   }
   return out;
 }
