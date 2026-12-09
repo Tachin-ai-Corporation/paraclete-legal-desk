@@ -27,7 +27,7 @@ fi
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)' | tr -d '\r')"
 COMMIT="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo "$REF")"
 if [[ "$REF" != "main" ]]; then
   COMMIT="$REF"
@@ -43,7 +43,7 @@ DWD_SA="paraclete-dwd@${PROJECT}.iam.gserviceaccount.com"
 IAP_SA="service-${PROJECT_NUMBER}@gcp-sa-iap.iam.gserviceaccount.com"
 UI_SERVICE="legal-desk"
 WORKER_SERVICE="legal-desk-worker"
-ACTIVE_USER="${ADMIN_EMAIL:-$(gcloud config get-value account 2>/dev/null || true)}"
+ACTIVE_USER="${ADMIN_EMAIL:-$(gcloud config get-value account 2>/dev/null | tr -d '\r' || true)}"
 
 echo "=== Installing paraclete-legal-desk on ${PROJECT} (${REGION}) at ${COMMIT} ==="
 
@@ -113,7 +113,7 @@ gcloud run deploy "$WORKER_SERVICE" \
   --set-env-vars="${COMMON_ENV},LEGAL_DESK_SERVICE=${WORKER_SERVICE}" \
   --memory=1Gi --cpu=1 --min-instances=0 --max-instances=3 --quiet
 
-WORKER_URL="$(gcloud run services describe "$WORKER_SERVICE" --region="$REGION" --project="$PROJECT" --format='value(status.url)')"
+WORKER_URL="$(gcloud run services describe "$WORKER_SERVICE" --region="$REGION" --project="$PROJECT" --format='value(status.url)' | tr -d '\r')"
 
 for member in "serviceAccount:${AGENT_SA}" "serviceAccount:${DESK_SA}"; do
   gcloud run services add-iam-policy-binding "$WORKER_SERVICE" --region="$REGION" --project="$PROJECT" \
@@ -126,7 +126,7 @@ fi
 
 # 7. Deploy Direct-IAP human portal (`legal-desk`)
 gcloud beta services identity create --service=iap.googleapis.com --project="$PROJECT" --quiet >/dev/null 2>&1 || true
-if ! gcloud beta run services deploy "$UI_SERVICE" \
+if ! gcloud run deploy "$UI_SERVICE" \
   --image="$IMAGE" \
   --region="$REGION" \
   --project="$PROJECT" \
@@ -148,7 +148,7 @@ if ! gcloud beta run services deploy "$UI_SERVICE" \
     --memory=1Gi --cpu=1 --min-instances=0 --max-instances=3 --quiet
 fi
 
-UI_URL="$(gcloud run services describe "$UI_SERVICE" --region="$REGION" --project="$PROJECT" --format='value(status.url)')"
+UI_URL="$(gcloud run services describe "$UI_SERVICE" --region="$REGION" --project="$PROJECT" --format='value(status.url)' | tr -d '\r')"
 
 gcloud run services update "$WORKER_SERVICE" --region="$REGION" --project="$PROJECT" \
   --update-env-vars="LEGAL_DESK_WORKER_URL=${WORKER_URL},LEGAL_DESK_URL=${UI_URL}" --quiet >/dev/null
@@ -168,9 +168,9 @@ if [[ -n "$ACTIVE_USER" && "$ACTIVE_USER" == *@* ]]; then
 fi
 
 # 8. Seed Firestore settings, admin user, and register addon in host Paraclete `(default)/config/addons`
-ACCESS_TOKEN="$(gcloud auth print-access-token)"
+ACCESS_TOKEN="$(gcloud auth print-access-token | tr -d '\r\n')"
 DOMAIN_PART="${ACTIVE_USER##*@}"
-INTAKE_MAIL="$(curl -sS -H "Authorization: Bearer ${ACCESS_TOKEN}" "https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/config/workspace_account" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.fields?.account?.stringValue || '');" 2>/dev/null || true)"
+INTAKE_MAIL="$(curl -sS -H "Authorization: Bearer ${ACCESS_TOKEN}" "https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/config/workspace_account" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.fields?.account?.stringValue || '');" 2>/dev/null | tr -d '\r\n' || true)"
 [[ -z "$INTAKE_MAIL" ]] && INTAKE_MAIL="legal@${DOMAIN_PART:-example.com}"
 
 node -e '
