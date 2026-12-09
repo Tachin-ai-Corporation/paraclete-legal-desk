@@ -52,12 +52,31 @@ export function parseArgs(argv) {
   };
 }
 
-function countVmToolSteps(workDoc) {
-  const results = workDoc?._cp_progress?.allResults || [];
+async function countVmToolSteps(sim, workDoc) {
+  if (!workDoc) return 0;
   let total = 0;
-  for (const r of results) {
+  for (const r of workDoc._cp_progress?.allResults || []) {
     const matches = String(r?.result || '').match(/\[TOOL\]/g);
     if (matches) total += matches.length;
+  }
+  const seen = new Set([workDoc.id].filter(Boolean));
+  let queue = (workDoc.children || []).filter((id) => id && !seen.has(id)).map((id) => ({ id, depth: 1 }));
+  while (queue.length > 0) {
+    const batch = queue.splice(0, queue.length);
+    const docs = await Promise.all(batch.map(({ id }) => sim.hostDb.read(`work/${id}`).catch(() => null)));
+    for (let i = 0; i < batch.length; i++) {
+      const doc = docs[i];
+      const depth = batch[i].depth;
+      if (!doc || seen.has(batch[i].id)) continue;
+      seen.add(batch[i].id);
+      const matches = String(doc.output || '').match(/\[TOOL\]/g);
+      if (matches) total += matches.length;
+      if (depth < 2 && Array.isArray(doc.children)) {
+        for (const cid of doc.children) {
+          if (cid && !seen.has(cid)) queue.push({ id: cid, depth: depth + 1 });
+        }
+      }
+    }
   }
   return total;
 }
@@ -95,10 +114,13 @@ async function waitForMatterPreparation(sim, { workerUrl, getToken, matterId, ti
       if (trackedMissionId) {
         lastWorkDoc = await sim.hostDb.read(`work/${trackedMissionId}`).catch(() => null);
         if (lastWorkDoc && TERMINAL_MISSION_STATUSES.has(lastWorkDoc.status)) {
-          const detail = await deskRequest({ workerUrl, getToken, path: `/api/v1/matters/${encodeURIComponent(matterId)}` });
+          const [detail, vmToolSteps] = await Promise.all([
+            deskRequest({ workerUrl, getToken, path: `/api/v1/matters/${encodeURIComponent(matterId)}` }),
+            countVmToolSteps(sim, lastWorkDoc),
+          ]);
           return {
             detail,
-            vmToolSteps: countVmToolSteps(lastWorkDoc),
+            vmToolSteps,
             missionId: trackedMissionId,
             missionStatus: lastWorkDoc.status,
           };
@@ -114,10 +136,13 @@ async function waitForMatterPreparation(sim, { workerUrl, getToken, matterId, ti
     { timeoutMs, intervalMs: 5000, sleep: sim.sleep, now: sim.now },
   );
   if (res.done) return res.value;
-  const detail = await deskRequest({ workerUrl, getToken, path: `/api/v1/matters/${encodeURIComponent(matterId)}` });
+  const [detail, vmToolSteps] = await Promise.all([
+    deskRequest({ workerUrl, getToken, path: `/api/v1/matters/${encodeURIComponent(matterId)}` }),
+    countVmToolSteps(sim, lastWorkDoc),
+  ]);
   return {
     detail,
-    vmToolSteps: countVmToolSteps(lastWorkDoc),
+    vmToolSteps,
     missionId: trackedMissionId,
     missionStatus: lastWorkDoc?.status || 'timeout',
   };
