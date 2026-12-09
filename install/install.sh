@@ -2,67 +2,105 @@
 # install/install.sh — Provision & deploy paraclete-legal-desk onto a host Paraclete GCP project.
 set -euo pipefail
 
-PROJECT=""
+PROJECT="$(gcloud config get-value project 2>/dev/null || true)"
 REGION="us-central1"
 ADMIN_EMAIL=""
+REPO="Tachin-ai-Corporation/paraclete-legal-desk"
+REF="main"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --project) PROJECT="$2"; shift 2 ;;
     --region) REGION="$2"; shift 2 ;;
     --admin) ADMIN_EMAIL="$2"; shift 2 ;;
+    --repo) REPO="$2"; shift 2 ;;
+    --ref) REF="$2"; shift 2 ;;
     *) echo "Unknown flag: $1" >&2; exit 1 ;;
   esac
 done
 
 if [[ -z "$PROJECT" ]]; then
-  echo "Usage: install.sh --project <gcp-project> [--region <region>] [--admin <email>]" >&2
+  echo "Usage: install.sh --project <gcp-project> [--region <region>] [--admin <email>] [--repo <owner/name>] [--ref <ref>]" >&2
   exit 1
 fi
 
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
+COMMIT="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo "$REF")"
+if [[ "$REF" != "main" ]]; then
+  COMMIT="$REF"
+fi
+
 DB_NAME="legal-desk"
 BUCKET_NAME="${PROJECT}-legal-desk"
+AR_REPO="legal-desk"
+IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/app:${COMMIT}"
 DESK_SA="legal-desk@${PROJECT}.iam.gserviceaccount.com"
 AGENT_SA="paraclete-agent@${PROJECT}.iam.gserviceaccount.com"
 DWD_SA="paraclete-dwd@${PROJECT}.iam.gserviceaccount.com"
+IAP_SA="service-${PROJECT_NUMBER}@gcp-sa-iap.iam.gserviceaccount.com"
 UI_SERVICE="legal-desk"
 WORKER_SERVICE="legal-desk-worker"
-IMAGE_REPO="gcr.io/${PROJECT}/legal-desk"
-COMMIT_TAG="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo latest)"
-IMAGE="${IMAGE_REPO}:${COMMIT_TAG}"
+ACTIVE_USER="${ADMIN_EMAIL:-$(gcloud config get-value account 2>/dev/null || true)}"
 
-echo "=== Installing paraclete-legal-desk on ${PROJECT} (${REGION}) ==="
+echo "=== Installing paraclete-legal-desk on ${PROJECT} (${REGION}) at ${COMMIT} ==="
 
 # 1. Enable required APIs
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com firestore.googleapis.com \
-  iap.googleapis.com iamcredentials.googleapis.com cloudscheduler.googleapis.com \
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
+  firestore.googleapis.com iap.googleapis.com iamcredentials.googleapis.com cloudscheduler.googleapis.com \
   --project "$PROJECT" --quiet
 
-# 2. Named Firestore database (`legal-desk`)
+# 2. Named Firestore database (`legal-desk`) & GCS bucket
 if ! gcloud firestore databases describe --database="$DB_NAME" --project="$PROJECT" >/dev/null 2>&1; then
   gcloud firestore databases create --database="$DB_NAME" --location="nam5" --type="firestore-native" --project="$PROJECT" --quiet
 fi
 
-# 3. GCS Bucket for compliance audit exports
 if ! gcloud storage buckets describe "gs://${BUCKET_NAME}" --project="$PROJECT" >/dev/null 2>&1; then
-  gcloud storage buckets create "gs://${BUCKET_NAME}" --project="$PROJECT" --location="$REGION" --uniform-bucket-level-access --quiet
+  gcloud storage buckets create "gs://${BUCKET_NAME}" --project="$PROJECT" --location="$REGION" --uniform-bucket-level-access --public-access-prevention --quiet
 fi
 
-# 4. Service account + IAM bindings
+# 3. Service account + IAM bindings
 if ! gcloud iam service-accounts describe "$DESK_SA" --project="$PROJECT" >/dev/null 2>&1; then
   gcloud iam service-accounts create legal-desk --display-name="Paraclete Legal Desk" --project="$PROJECT" --quiet
 fi
 
-gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:${DESK_SA}" --role="roles/datastore.user" --quiet >/dev/null
-gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${DESK_SA}" --role="roles/storage.objectAdmin" --quiet >/dev/null || true
-gcloud iam service-accounts add-iam-policy-binding "$DWD_SA" --member="serviceAccount:${DESK_SA}" --role="roles/iam.serviceAccountTokenCreator" --project="$PROJECT" --quiet >/dev/null
+for role in roles/datastore.user roles/logging.logWriter roles/artifactregistry.writer roles/cloudbuild.builds.editor; do
+  gcloud projects add-iam-policy-binding "$PROJECT" \
+    --member="serviceAccount:${DESK_SA}" --role="$role" --condition=None --quiet >/dev/null
+done
+gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" \
+  --member="serviceAccount:${DESK_SA}" --role="roles/storage.objectAdmin" --quiet >/dev/null
+gcloud iam service-accounts add-iam-policy-binding "$DWD_SA" \
+  --member="serviceAccount:${DESK_SA}" --role="roles/iam.serviceAccountTokenCreator" --project="$PROJECT" --quiet >/dev/null
+gcloud iam service-accounts add-iam-policy-binding "$DESK_SA" \
+  --member="serviceAccount:${DESK_SA}" --role="roles/iam.serviceAccountTokenCreator" --project="$PROJECT" --quiet >/dev/null
+gcloud iam service-accounts add-iam-policy-binding "$DESK_SA" \
+  --member="serviceAccount:${DESK_SA}" --role="roles/iam.serviceAccountUser" --project="$PROJECT" --quiet >/dev/null
 
-# 5. Build container image from local directory
-gcloud builds submit "$ROOT_DIR" --config="$ROOT_DIR/cloudbuild.json" --substitutions="_IMAGE=${IMAGE_REPO},_COMMIT=${COMMIT_TAG}" --project="$PROJECT" --quiet
+if [[ -n "$ACTIVE_USER" && "$ACTIVE_USER" == *@* ]]; then
+  gcloud iam service-accounts add-iam-policy-binding "$DESK_SA" \
+    --member="user:${ACTIVE_USER}" --role="roles/iam.serviceAccountTokenCreator" --project="$PROJECT" --quiet >/dev/null || true
+  gcloud iam service-accounts add-iam-policy-binding "$DWD_SA" \
+    --member="user:${ACTIVE_USER}" --role="roles/iam.serviceAccountTokenCreator" --project="$PROJECT" --quiet >/dev/null || true
+fi
 
-COMMON_ENV="LEGAL_DESK_PROJECT=${PROJECT},LEGAL_DESK_PROJECT_NUMBER=${PROJECT_NUMBER},LEGAL_DESK_REGION=${REGION},LEGAL_DESK_DB=${DB_NAME},LEGAL_DESK_BUCKET=${BUCKET_NAME},LEGAL_DESK_SA=${DESK_SA},PARACLETE_AGENT_SA=${AGENT_SA},LEGAL_DESK_DWD_SA=${DWD_SA}"
+# 4. Artifact Registry + Cloud Build from pushed public commit using DESK_SA
+if ! gcloud artifacts repositories describe "$AR_REPO" --location="$REGION" --project="$PROJECT" >/dev/null 2>&1; then
+  gcloud artifacts repositories create "$AR_REPO" --repository-format=docker --location="$REGION" \
+    --description="Paraclete Legal Desk container images" --project="$PROJECT" --quiet
+fi
+
+gcloud builds submit "https://github.com/${REPO}" \
+  --git-source-revision="${COMMIT}" \
+  --config="$ROOT_DIR/cloudbuild.json" \
+  --substitutions="_IMAGE=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/app,_COMMIT=${COMMIT}" \
+  --service-account="projects/${PROJECT}/serviceAccounts/${DESK_SA}" \
+  --region="$REGION" --project="$PROJECT" --quiet
+
+# 5. Discover host metadata + build env vars
+COMMON_ENV="LEGAL_DESK_PROJECT=${PROJECT},LEGAL_DESK_PROJECT_NUMBER=${PROJECT_NUMBER},LEGAL_DESK_REGION=${REGION},LEGAL_DESK_DB=${DB_NAME},LEGAL_DESK_BUCKET=${BUCKET_NAME},LEGAL_DESK_SA=${DESK_SA},PARACLETE_AGENT_SA=${AGENT_SA},LEGAL_DESK_DWD_SA=${DWD_SA},PARACLETE_BUCKET=${PROJECT}-paraclete"
 
 # 6. Deploy OIDC-authenticated worker service (`legal-desk-worker`)
 gcloud run deploy "$WORKER_SERVICE" \
@@ -71,51 +109,61 @@ gcloud run deploy "$WORKER_SERVICE" \
   --project="$PROJECT" \
   --service-account="$DESK_SA" \
   --no-allow-unauthenticated \
+  --ingress=all \
   --set-env-vars="${COMMON_ENV},LEGAL_DESK_SERVICE=${WORKER_SERVICE}" \
-  --memory=1Gi --cpu=1 --min-instances=0 --max-instances=4 --quiet
+  --memory=1Gi --cpu=1 --min-instances=0 --max-instances=3 --quiet
 
 WORKER_URL="$(gcloud run services describe "$WORKER_SERVICE" --region="$REGION" --project="$PROJECT" --format='value(status.url)')"
 
-# Grant OIDC invoker on worker to agent SA + desk SA (+ active gcloud user if Workspace/GCP admin)
-gcloud run services add-iam-policy-binding "$WORKER_SERVICE" --region="$REGION" --project="$PROJECT" \
-  --member="serviceAccount:${AGENT_SA}" --role="roles/run.invoker" --quiet >/dev/null
-gcloud run services add-iam-policy-binding "$WORKER_SERVICE" --region="$REGION" --project="$PROJECT" \
-  --member="serviceAccount:${DESK_SA}" --role="roles/run.invoker" --quiet >/dev/null
-
-ACTIVE_USER="${ADMIN_EMAIL:-$(gcloud config get-value account 2>/dev/null || true)}"
-if [[ -n "$ACTIVE_USER" ]]; then
+for member in "serviceAccount:${AGENT_SA}" "serviceAccount:${DESK_SA}"; do
+  gcloud run services add-iam-policy-binding "$WORKER_SERVICE" --region="$REGION" --project="$PROJECT" \
+    --member="$member" --role="roles/run.invoker" --quiet >/dev/null
+done
+if [[ -n "$ACTIVE_USER" && "$ACTIVE_USER" == *@* ]]; then
   gcloud run services add-iam-policy-binding "$WORKER_SERVICE" --region="$REGION" --project="$PROJECT" \
     --member="user:${ACTIVE_USER}" --role="roles/run.invoker" --quiet >/dev/null || true
 fi
 
 # 7. Deploy Direct-IAP human portal (`legal-desk`)
-IAP_FLAG="--iap"
+gcloud beta services identity create --service=iap.googleapis.com --project="$PROJECT" --quiet >/dev/null 2>&1 || true
 if ! gcloud beta run services deploy "$UI_SERVICE" \
   --image="$IMAGE" \
   --region="$REGION" \
   --project="$PROJECT" \
   --service-account="$DESK_SA" \
   --no-allow-unauthenticated \
-  $IAP_FLAG \
+  --iap \
+  --ingress=all \
   --set-env-vars="${COMMON_ENV},LEGAL_DESK_SERVICE=${UI_SERVICE},LEGAL_DESK_WORKER_URL=${WORKER_URL}" \
-  --memory=1Gi --cpu=1 --min-instances=0 --max-instances=4 --quiet 2>/dev/null; then
-  echo "Note: Retrying Cloud Run UI deploy without --iap (domain/org IAP can be bound separately)"
+  --memory=1Gi --cpu=1 --min-instances=0 --max-instances=3 --quiet; then
+  echo "Note: Retrying Cloud Run UI deploy without --iap"
   gcloud run deploy "$UI_SERVICE" \
     --image="$IMAGE" \
     --region="$REGION" \
     --project="$PROJECT" \
     --service-account="$DESK_SA" \
     --no-allow-unauthenticated \
+    --ingress=all \
     --set-env-vars="${COMMON_ENV},LEGAL_DESK_SERVICE=${UI_SERVICE},LEGAL_DESK_WORKER_URL=${WORKER_URL}" \
-    --memory=1Gi --cpu=1 --min-instances=0 --max-instances=4 --quiet
+    --memory=1Gi --cpu=1 --min-instances=0 --max-instances=3 --quiet
 fi
 
 UI_URL="$(gcloud run services describe "$UI_SERVICE" --region="$REGION" --project="$PROJECT" --format='value(status.url)')"
 
-if [[ -n "$ACTIVE_USER" ]]; then
+gcloud run services update "$WORKER_SERVICE" --region="$REGION" --project="$PROJECT" \
+  --update-env-vars="LEGAL_DESK_WORKER_URL=${WORKER_URL},LEGAL_DESK_URL=${UI_URL}" --quiet >/dev/null
+gcloud run services update "$UI_SERVICE" --region="$REGION" --project="$PROJECT" \
+  --update-env-vars="LEGAL_DESK_WORKER_URL=${WORKER_URL},LEGAL_DESK_URL=${UI_URL}" --quiet >/dev/null
+
+gcloud run services add-iam-policy-binding "$UI_SERVICE" --region="$REGION" --project="$PROJECT" \
+  --member="serviceAccount:${IAP_SA}" --role="roles/run.invoker" --quiet >/dev/null || true
+gcloud iap web add-iam-policy-binding --resource-type=cloud-run --region="$REGION" --service="$UI_SERVICE" \
+  --project="$PROJECT" --member="serviceAccount:${DESK_SA}" --role="roles/iap.admin" --quiet >/dev/null 2>&1 || true
+
+if [[ -n "$ACTIVE_USER" && "$ACTIVE_USER" == *@* ]]; then
   gcloud run services add-iam-policy-binding "$UI_SERVICE" --region="$REGION" --project="$PROJECT" \
     --member="user:${ACTIVE_USER}" --role="roles/run.invoker" --quiet >/dev/null || true
-  gcloud beta iap web add-iam-policy-binding --resource-type=cloud-run --service="$UI_SERVICE" --region="$REGION" \
+  gcloud iap web add-iam-policy-binding --resource-type=cloud-run --service="$UI_SERVICE" --region="$REGION" \
     --member="user:${ACTIVE_USER}" --role="roles/iap.httpsResourceAccessor" --project="$PROJECT" --quiet >/dev/null 2>&1 || true
 fi
 
@@ -126,7 +174,6 @@ INTAKE_MAIL="$(curl -sS -H "Authorization: Bearer ${ACCESS_TOKEN}" "https://fire
 [[ -z "$INTAKE_MAIL" ]] && INTAKE_MAIL="legal@${DOMAIN_PART:-example.com}"
 
 node -e '
-const fs = require("fs");
 async function main() {
   const token = process.env.ACCESS_TOKEN;
   const project = process.env.PROJECT;
