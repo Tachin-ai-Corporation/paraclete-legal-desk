@@ -92,12 +92,14 @@ if ! gcloud artifacts repositories describe "$AR_REPO" --location="$REGION" --pr
     --description="Paraclete Legal Desk container images" --project="$PROJECT" --quiet
 fi
 
-gcloud builds submit "https://github.com/${REPO}" \
-  --git-source-revision="${COMMIT}" \
-  --config="$ROOT_DIR/cloudbuild.json" \
-  --substitutions="_IMAGE=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/app,_COMMIT=${COMMIT}" \
-  --service-account="projects/${PROJECT}/serviceAccounts/${DESK_SA}" \
-  --region="$REGION" --project="$PROJECT" --quiet
+if ! gcloud artifacts docker images describe "$IMAGE" --project="$PROJECT" >/dev/null 2>&1; then
+  gcloud builds submit "https://github.com/${REPO}" \
+    --git-source-revision="${COMMIT}" \
+    --config="$ROOT_DIR/cloudbuild.json" \
+    --substitutions="_IMAGE=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/app,_COMMIT=${COMMIT}" \
+    --service-account="projects/${PROJECT}/serviceAccounts/${DESK_SA}" \
+    --region="$REGION" --project="$PROJECT" --quiet
+fi
 
 # 5. Discover host metadata + build env vars
 COMMON_ENV="LEGAL_DESK_PROJECT=${PROJECT},LEGAL_DESK_PROJECT_NUMBER=${PROJECT_NUMBER},LEGAL_DESK_REGION=${REGION},LEGAL_DESK_DB=${DB_NAME},LEGAL_DESK_BUCKET=${BUCKET_NAME},LEGAL_DESK_SA=${DESK_SA},PARACLETE_AGENT_SA=${AGENT_SA},LEGAL_DESK_DWD_SA=${DWD_SA},PARACLETE_BUCKET=${PROJECT}-paraclete"
@@ -173,7 +175,7 @@ DOMAIN_PART="${ACTIVE_USER##*@}"
 INTAKE_MAIL="$(curl -sS -H "Authorization: Bearer ${ACCESS_TOKEN}" "https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/config/workspace_account" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.fields?.account?.stringValue || '');" 2>/dev/null | tr -d '\r\n' || true)"
 [[ -z "$INTAKE_MAIL" ]] && INTAKE_MAIL="legal@${DOMAIN_PART:-example.com}"
 
-node -e '
+ACCESS_TOKEN="$ACCESS_TOKEN" PROJECT="$PROJECT" INTAKE_MAIL="$INTAKE_MAIL" UI_URL="$UI_URL" WORKER_URL="$WORKER_URL" ACTIVE_USER="$ACTIVE_USER" DOMAIN_PART="$DOMAIN_PART" node -e '
 async function main() {
   const token = process.env.ACCESS_TOKEN;
   const project = process.env.PROJECT;
@@ -240,7 +242,7 @@ async function main() {
   if (!addonRes.ok) throw new Error(`config/addons patch failed: ${addonRes.status} ${await addonRes.text()}`);
 }
 main().catch((e) => { console.error(e); process.exit(1); });
-' ACCESS_TOKEN="$ACCESS_TOKEN" PROJECT="$PROJECT" INTAKE_MAIL="$INTAKE_MAIL" UI_URL="$UI_URL" WORKER_URL="$WORKER_URL" ACTIVE_USER="$ACTIVE_USER" DOMAIN_PART="$DOMAIN_PART"
+'
 
 echo "=== Legal Desk Deployed ==="
 echo "UI URL:     ${UI_URL}"
