@@ -29,7 +29,9 @@ AGENT_SA="paraclete-agent@${PROJECT}.iam.gserviceaccount.com"
 DWD_SA="paraclete-dwd@${PROJECT}.iam.gserviceaccount.com"
 UI_SERVICE="legal-desk"
 WORKER_SERVICE="legal-desk-worker"
-IMAGE="gcr.io/${PROJECT}/legal-desk:latest"
+IMAGE_REPO="gcr.io/${PROJECT}/legal-desk"
+COMMIT_TAG="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo latest)"
+IMAGE="${IMAGE_REPO}:${COMMIT_TAG}"
 
 echo "=== Installing paraclete-legal-desk on ${PROJECT} (${REGION}) ==="
 
@@ -58,7 +60,7 @@ gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="se
 gcloud iam service-accounts add-iam-policy-binding "$DWD_SA" --member="serviceAccount:${DESK_SA}" --role="roles/iam.serviceAccountTokenCreator" --project="$PROJECT" --quiet >/dev/null
 
 # 5. Build container image from local directory
-gcloud builds submit "$ROOT_DIR" --config="$ROOT_DIR/cloudbuild.json" --substitutions="_IMAGE=${IMAGE}" --project="$PROJECT" --quiet
+gcloud builds submit "$ROOT_DIR" --config="$ROOT_DIR/cloudbuild.json" --substitutions="_IMAGE=${IMAGE_REPO},_COMMIT=${COMMIT_TAG}" --project="$PROJECT" --quiet
 
 COMMON_ENV="LEGAL_DESK_PROJECT=${PROJECT},LEGAL_DESK_PROJECT_NUMBER=${PROJECT_NUMBER},LEGAL_DESK_REGION=${REGION},LEGAL_DESK_DB=${DB_NAME},LEGAL_DESK_BUCKET=${BUCKET_NAME},LEGAL_DESK_SA=${DESK_SA},PARACLETE_AGENT_SA=${AGENT_SA},LEGAL_DESK_DWD_SA=${DWD_SA}"
 
