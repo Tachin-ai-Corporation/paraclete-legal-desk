@@ -8,6 +8,7 @@ import { useCopilot } from './CopilotContext.jsx';
 const NAV_ITEMS = [
   { href: '/', label: 'Matters Queue' },
   { href: '/obligations', label: 'Obligations & Holds' },
+  { href: '/knowledge', label: 'Knowledge' },
   { href: '/policies', label: 'Policies & Playbooks' },
   { href: '/audit', label: 'Audit Ledger' },
   { href: '/team', label: 'Counsel Team' },

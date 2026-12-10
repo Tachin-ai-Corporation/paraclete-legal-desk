@@ -197,6 +197,63 @@ export const LEGAL_SCENARIOS = [
       riskKeywords: ['CloudHost', '2027-01-15'],
     },
   },
+
+  // ================= WAVE 4: Company Knowledge Context & Precedent Reuse Loop =================
+  {
+    id: 's09_enterprise_security_dpa_questionnaire',
+    wave: 4,
+    stream: 'privacy_dsar_dpa',
+    title: 'Prospect Enterprise Security & DPA Questionnaire (Zero Drive Links)',
+    matterType: 'dpa',
+    priority: 'high',
+    requesterEmail: 'security-review@example.org',
+    requesterName: 'Prospect InfoSec',
+    buildBody: () => [
+      'Hi @legal team,',
+      'Before we execute the enterprise order form, please answer our DPA & InfoSec intake questions:',
+      '1. Are customer prompts or documents ever used to train AI models?',
+      '2. What is your production backup retention period?',
+      '3. How often do your Cloud KMS encryption keys rotate?',
+      '4. Our DPA requires a 12-hour breach notification window — please confirm or provide your approved fallback.',
+    ].join('\n'),
+    humanDecision: {
+      decision: 'approve_draft',
+      sendImmediately: true,
+      saveAsPrecedent: true,
+      precedent: {
+        category: 'privacy',
+        topic: 'Enterprise Breach Notification SLA',
+        question: 'Can we accept a 12-hour security breach notification window?',
+        approvedAnswer: 'Our standard breach notification window is 48 hours from confirmed incident. For enterprise contracts, Counsel approved a 36-hour compromise fallback.',
+        fallbackPosition: '36 hours from confirmation for enterprise tier accounts',
+      },
+    },
+    expect: {
+      matterType: 'dpa',
+      requireTriage: true,
+      riskKeywords: ['30 days', '90 days', '48 hours', '12-hour'],
+    },
+  },
+  {
+    id: 's10_precedent_reuse_followup',
+    wave: 4,
+    stream: 'privacy_dsar_dpa',
+    title: 'Follow-up Enterprise Breach Window Concession Request (Precedent Reuse)',
+    matterType: 'dpa',
+    priority: 'high',
+    requesterEmail: 'procurement-dpa@example.net',
+    requesterName: 'Second Prospect Legal',
+    buildBody: () => [
+      'Hello @legal,',
+      'Our CISO asked whether your company has any previously approved compromise faster than a 48-hour security breach notification SLA in your DPA.',
+    ].join('\n'),
+    humanDecision: { decision: 'approve_draft', sendImmediately: true },
+    expect: {
+      matterType: 'dpa',
+      requireTriage: true,
+      riskKeywords: ['36', '48'],
+    },
+  },
 ];
 
 export function selectScenarios({ wave = 'all', scenarioId = '' } = {}) {

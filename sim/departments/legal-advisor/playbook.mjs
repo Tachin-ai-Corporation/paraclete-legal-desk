@@ -97,6 +97,30 @@ export const WORKSPACE_DOCS = [
       'Section 4.2 Notice Window: Agreement auto-renews unless non-renewal notice is received at least 45 days before expiration (exact deadline: 2027-01-15).',
     ].join('\n'),
   },
+  {
+    key: 'product_architecture_spec',
+    title: '[SIM] Product Architecture & Data Retention Spec',
+    kind: 'doc',
+    category: 'product',
+    content: [
+      'PRODUCT ARCHITECTURE & DATA RETENTION SPECIFICATION',
+      '1. AI Model Training Policy: Zero customer data, prompts, or uploaded documents are used to train foundation models.',
+      '2. Backup & Retention Lifecycle: Production encrypted backups are purged automatically after 30 days on a rolling basis.',
+      '3. Data Residency & Isolation: Default deployment uses US-Central1 GCP single-tenant project isolation.',
+    ].join('\n'),
+  },
+  {
+    key: 'security_posture_doc',
+    title: '[SIM] Security Posture & SOC 2 Overview',
+    kind: 'doc',
+    category: 'security',
+    content: [
+      'ENTERPRISE SECURITY POSTURE & SOC 2 CONTROLS',
+      '1. Transport & Storage Encryption: All external traffic enforces TLS 1.3 and storage uses AES-256.',
+      '2. Incident Breach Notification SLA: Standard enterprise breach notification window is 48 hours from confirmed security incident.',
+      '3. Subprocessors: Updated subprocessor list requires 30 days advance notice before onboarding.',
+    ].join('\n'),
+  },
 ];
 
 export const WORKSPACE_SHEETS = [
@@ -108,6 +132,17 @@ export const WORKSPACE_SHEETS = [
       ['Founders Common', 'Common', '10000000', '7500000', '0', '2025-01-15'],
       ['Series A Preferred', 'Preferred', '3000000', '3000000', '0', '2025-06-01'],
       ['2025 Equity Incentive Pool', 'ISO/NSO', '1500000', '1420000', '80000', '2026-01-10'],
+    ],
+  },
+  {
+    key: 'security_qa_sheet',
+    title: '[SIM] Approved Security & Legal Q&A Sheet',
+    kind: 'qa_sheet',
+    category: 'security',
+    headers: ['Category', 'Topic', 'Question', 'Approved_Answer', 'Fallback_Position', 'Approved_By'],
+    rows: [
+      ['security', 'KMS Rotation', 'How frequently do encryption keys rotate?', 'Customer Cloud KMS keys rotate every 90 days automatically.', 'None required', 'security-lead@example.com'],
+      ['product', 'Model Training', 'Does the platform train AI models on customer data?', 'Zero customer data is used for training foundation models.', 'Explicit DPA prohibition', 'counsel@example.com'],
     ],
   },
 ];

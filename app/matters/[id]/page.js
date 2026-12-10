@@ -15,6 +15,7 @@ export default function MatterCockpitPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [noteBody, setNoteBody] = useState('');
+  const [saveAsPrecedent, setSaveAsPrecedent] = useState(false);
 
   async function refresh() {
     setLoading(true);
@@ -141,6 +142,22 @@ export default function MatterCockpitPage() {
                 <strong>Missing Exhibits Detected:</strong> {matter.aiTriage.missingExhibits.join(', ')}
               </div>
             )}
+            {Array.isArray(matter.matchedKnowledge) && matter.matchedKnowledge.length > 0 && (
+              <div style={{ marginTop: 12, padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)' }}>
+                <div style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: 6 }}>
+                  Grounded Company Knowledge &amp; Precedents ({matter.matchedKnowledge.length})
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {matter.matchedKnowledge.map((k) => (
+                    <div key={k.id} style={{ fontSize: '0.82rem' }}>
+                      <span style={{ fontWeight: 600 }}>[{k.hitType}:{k.category}] {k.title}</span>
+                      {k.isStale && <span style={{ color: '#b45309', marginLeft: 6 }}>(Stale: {k.ageDays}d old — verify before quoting)</span>}
+                      {k.approvedBy && <span style={{ color: '#047857', marginLeft: 6 }}>(Approved by {k.approvedBy})</span>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
 
           {(redlinePkg || (matter.redlines || []).length > 0) && (
@@ -241,11 +258,15 @@ export default function MatterCockpitPage() {
                 <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)', whiteSpace: 'pre-wrap', fontSize: '0.88rem' }}>
                   {draft.body}
                 </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', color: 'var(--muted)' }}>
+                  <input type="checkbox" checked={saveAsPrecedent} onChange={(e) => setSaveAsPrecedent(e.target.checked)} />
+                  Save sanitized approved answer into Company Precedent Bank on send
+                </label>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button disabled={busy || draft.status === 'sent'} className="btn btn-primary" onClick={() => decide({ decision: 'approve_draft', sendImmediately: true })}>
+                  <button disabled={busy || draft.status === 'sent'} className="btn btn-primary" onClick={() => decide({ decision: 'approve_draft', sendImmediately: true, saveAsPrecedent })}>
                     1-Click Approve & Send Reply
                   </button>
-                  <button disabled={busy || draft.status === 'approved' || draft.status === 'sent'} className="btn" onClick={() => decide({ decision: 'approve_draft' })}>
+                  <button disabled={busy || draft.status === 'approved' || draft.status === 'sent'} className="btn" onClick={() => decide({ decision: 'approve_draft', saveAsPrecedent })}>
                     Approve Only
                   </button>
                   <button disabled={busy || draft.status === 'sent'} className="btn" onClick={() => decide({ decision: 'reject_draft', wakeAgent: true })}>

@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  syncWorkspaceDriveTarget,
+  searchCompanyKnowledge,
+} from '../lib/desk-core/company-knowledge.mjs';
+import { createMatter, saveMatterDraft, decideMatterQuestion, cleanupSimulationData } from '../lib/legal/matters.mjs';
+
+function makeStore() {
+  const store = new Map();
+  let tick = 1;
+  return {
+    store,
+    db: {
+      projectId: 'paraclete-canary',
+      async read(p) { return store.get(p) ? structuredClone(store.get(p)) : null; },
+      async write(p, d) { const r = { ...structuredClone(d), id: p.split('/').pop(), _updateTime: `t${tick++}` }; store.set(p, r); return structuredClone(r); },
+      async createOnly(p, d) { return this.write(p, d); },
+      async updateIfUnmodified(p, d) { return this.write(p, d); },
+      async patchFields(p, patch) { const c = store.get(p) || {}; return this.write(p, { ...c, ...patch }); },
+      async listCollection(col) {
+        const prefix = `${col}/`;
+        return [...store.entries()].filter(([k]) => k.startsWith(prefix)).map(([, v]) => structuredClone(v));
+      },
+      async query({ collectionId, filters = [] }) {
+        const rows = await this.listCollection(collectionId);
+        return rows.filter((r) => filters.every((f) => r[f.field] === f.value));
+      },
+      async remove(p) { store.delete(p); },
+    },
+  };
+}
+
+function makeCtx() {
+  const desk = makeStore();
+  const def = makeStore();
+  const files = {
+    folder_kb: { id: 'folder_kb', name: 'Company Context', mimeType: 'application/vnd.google-apps.folder', modifiedTime: '2026-12-10T00:00:00Z' },
+    doc_prod: { id: 'doc_prod', name: 'Product Spec', mimeType: 'application/vnd.google-apps.document', modifiedTime: '2026-12-10T00:00:00Z' },
+    sheet_qa: { id: 'sheet_qa', name: 'Security Q&A', mimeType: 'application/vnd.google-apps.spreadsheet', modifiedTime: '2026-12-10T00:00:00Z' },
+  };
+  let clock = Date.parse('2026-12-10T10:00:00Z');
+  return {
+    config: { projectId: 'paraclete-canary', dbName: 'legal-desk' },
+    db: desk.db,
+    defaultDb: def.db,
+    knowledgeDb: def.db,
+    workspace: {
+      async getDriveFileMeta(_m, id) { return files[id]; },
+      async listDriveFolder(_m, id) { return id === 'folder_kb' ? [files.doc_prod, files.sheet_qa] : []; },
+      async exportDriveFileText(_m, f) {
+        if (f.id === 'doc_prod') return { kind: 'drive_doc', text: '# Retention\nBackups are retained for 30 days and zero customer data is used for model training.' };
+        if (f.id === 'sheet_qa') return { kind: 'drive_sheet', text: 'Question,Answer,Category\n"Breach notification window?","48 hours from confirmation.",security' };
+        return null;
+      },
+      async sendReply(_m, args) { return { id: 'msg_1', deliveryTransport: 'simulated_outbox', to: args.to, subject: args.subject }; },
+    },
+    now: () => (clock += 1000),
+  };
+}
+
+test('Drive sync populates shared knowledge, intake matches sources, counsel approval promotes sanitized precedent, and cleanup removes sim records', async () => {
+  const ctx = makeCtx();
+  const admin = { type: 'human', email: 'admin@example.com', role: 'admin' };
+  const counsel = { type: 'human', email: 'counsel@example.com', role: 'counsel' };
+  const agent = { type: 'agent', email: 'legal@example.com', role: 'agent' };
+
+  const syncRes = await syncWorkspaceDriveTarget(ctx, {
+    mailbox: 'legal@example.com',
+    target: 'folder_kb',
+    importQa: true,
+    isSimulation: true,
+    actor: admin.email,
+  });
+  assert.equal(syncRes.syncedSources.length, 2);
+  assert.equal(syncRes.importedPrecedents, 1);
+
+  const created = await createMatter(ctx, {
+    title: 'Prospect DPA Security Questionnaire',
+    matterType: 'dpa',
+    counterparty: 'Northwind Prospect',
+    requesterEmail: 'security@northwind.example.com',
+    body: 'Please confirm your breach notification window and whether customer data trains models.',
+    isSimulation: true,
+    wakeAgent: true,
+  }, { type: 'system', email: 'intake@example.com', role: 'system' });
+
+  assert.ok(created.matter.matchedKnowledge.length >= 2);
+  const matterId = created.matter.id;
+
+  await saveMatterDraft(ctx, matterId, {
+    subject: 'Re: Security Questionnaire',
+    body: 'For Northwind Prospect: backups purge in 30 days and Counsel approved a 36-hour breach notice compromise (contact privacy@northwind.example.com).',
+  }, agent);
+
+  const dec = await decideMatterQuestion(ctx, matterId, {
+    decision: 'approve_draft',
+    sendImmediately: true,
+    saveAsPrecedent: true,
+    precedent: { topic: 'Breach SLA Fallback', fallbackPosition: '36 hours for enterprise tier' },
+  }, counsel);
+
+  assert.ok(dec.promotedPrecedent);
+  assert.doesNotMatch(dec.promotedPrecedent.approvedAnswer, /Northwind Prospect|northwind\.example\.com/);
+  assert.match(dec.promotedPrecedent.approvedAnswer, /36-hour breach notice/);
+
+  const reused = await searchCompanyKnowledge(ctx, { query: '36-hour breach notification', limit: 3 });
+  assert.ok(reused.some((h) => h.hitType === 'precedent' && /36-hour/.test(h.snippet)));
+
+  const cleanup = await cleanupSimulationData(ctx, admin);
+  assert.equal(cleanup.deleted.company_sources, 3);
+  assert.equal(cleanup.deleted.company_precedents, 2);
+});

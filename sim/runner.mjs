@@ -202,7 +202,30 @@ export async function runSimulation(args, deps = {}) {
       getToken,
       method: 'POST',
       path: '/api/v1/kb/sync-doc',
-      body: { docId: fixtures.docs.playbook_doc, title: '[SIM] Corporate Legal Playbook' },
+      body: { docId: fixtures.docs.playbook_doc, title: '[SIM] Corporate Legal Playbook', category: 'legal', isSimulation: true },
+    });
+  }
+
+  for (const syncItem of [
+    { key: 'product_architecture_spec', category: 'product', qaSheet: false },
+    { key: 'security_posture_doc', category: 'security', qaSheet: false },
+    { key: 'security_qa_sheet', category: 'security', qaSheet: true },
+  ]) {
+    const driveId = fixtures.docs[syncItem.key];
+    if (!driveId) continue;
+    await deskRequest({
+      workerUrl,
+      getToken,
+      method: 'POST',
+      path: '/api/v1/knowledge',
+      body: {
+        action: 'sync_drive',
+        drive: driveId,
+        category: syncItem.category,
+        qaSheet: syncItem.qaSheet,
+        force: true,
+        isSimulation: true,
+      },
     });
   }
 
