@@ -69,8 +69,12 @@ export default function SettingsPage() {
       <form onSubmit={save} className="card stack">
         <h3>Connected @legal intake</h3>
         <label className="field">
-          <span>Intake mailbox address</span>
-          <input className="input" value={settings.intakeAddress || ''} onChange={(e) => setSettings({ ...settings, intakeAddress: e.target.value })} />
+          <span>Public @legal intake / group address</span>
+          <input className="input" value={settings.intakeAddress || ''} onChange={(e) => setSettings({ ...settings, intakeAddress: e.target.value })} placeholder="legal@example.com" />
+        </label>
+        <label className="field">
+          <span>Watched Workspace user mailbox (DWD)</span>
+          <input className="input" value={settings.watchedMailbox || ''} onChange={(e) => setSettings({ ...settings, watchedMailbox: e.target.value })} placeholder="Defaults to host Paraclete Workspace user" />
         </label>
         <label className="field">
           <span>Agent display name</span>

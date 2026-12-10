@@ -11,6 +11,7 @@ export async function GET(req) {
       return {
         settings: {
           intakeAddress: org.intakeAddress || ws.account || 'legal@example.com',
+          watchedMailbox: org.watchedMailbox || org.routingMailbox || ws.account || '',
           agentName: org.agentName || 'Legal Advisor',
           accessMode: org.accessMode || 'domain',
           allowedDomains: org.allowedDomains || [],
@@ -32,6 +33,7 @@ export async function PATCH(req) {
       const next = {
         ...existing,
         ...(body.intakeAddress !== undefined ? { intakeAddress: String(body.intakeAddress).trim().toLowerCase() } : {}),
+        ...(body.watchedMailbox !== undefined ? { watchedMailbox: String(body.watchedMailbox).trim().toLowerCase() } : {}),
         ...(body.agentName !== undefined ? { agentName: String(body.agentName).trim() } : {}),
         ...(body.accessMode !== undefined ? { accessMode: String(body.accessMode).trim() } : {}),
         ...(Array.isArray(body.allowedDomains) ? { allowedDomains: body.allowedDomains.map((d) => String(d).trim().toLowerCase()).filter(Boolean) } : {}),

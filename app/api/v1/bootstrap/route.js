@@ -1,6 +1,6 @@
 import { runApiRoute } from '@/lib/legal/route.mjs';
 import { getIntakeStatus } from '@/lib/legal/sync.mjs';
-import { listMatters, resolveIntakeAddress } from '@/lib/legal/matters.mjs';
+import { listMatters, resolveIntakeAddress, resolveWatchedMailbox } from '@/lib/legal/matters.mjs';
 import { listObligations } from '@/lib/legal/obligations.mjs';
 import { listUsers } from '@/lib/legal/users.mjs';
 import { DEFAULT_LEGAL_POLICIES } from '@/lib/legal/policies.mjs';
@@ -23,7 +23,10 @@ export async function GET(req) {
       ]);
 
       const agentName = inst?.agent_name || org?.agentName || 'Legal Advisor';
-      const intakeAddress = await resolveIntakeAddress(ctx);
+      const [intakeAddress, watchedMailbox] = await Promise.all([
+        resolveIntakeAddress(ctx),
+        resolveWatchedMailbox(ctx),
+      ]);
       const primaryDomain = org?.allowedDomains?.[0]
         || (ws?.account?.includes('@') ? ws.account.split('@')[1] : '')
         || (intakeAddress.includes('@') ? intakeAddress.split('@')[1] : 'example.com');
@@ -55,6 +58,7 @@ export async function GET(req) {
           agentName,
           agentDashboardUrl,
           intakeAddress,
+          watchedMailbox,
           primaryDomain,
         },
         agentName,
