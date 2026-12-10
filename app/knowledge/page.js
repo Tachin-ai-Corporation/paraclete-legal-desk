@@ -92,9 +92,25 @@ export default function KnowledgePage() {
   const sources = data?.sources || [];
   const precedents = data?.precedents || [];
   const hits = data?.hits || [];
+  const knowledgeDesk = data?.knowledgeDesk || null;
+  const hubCurationManaged = Boolean(knowledgeDesk?.installed && knowledgeDesk?.url);
 
   return (
     <div className="stack">
+      {hubCurationManaged && (
+        <div className="card between" style={{ gap: 12, flexWrap: 'wrap' }}>
+          <div>
+            <strong>Knowledge Desk Curation Hub Connected</strong>
+            <div className="muted" style={{ fontSize: '0.86rem' }}>
+              Approved counsel precedents are routed to Knowledge Desk for PII scrubbing, quote verification, and curation.
+            </div>
+          </div>
+          <a href={knowledgeDesk.url} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-sm">
+            Curate Sources &amp; Precedents in Knowledge Desk ↗
+          </a>
+        </div>
+      )}
+
       <div className="page-head">
         <div>
           <h1>Company Knowledge &amp; Precedent Bank</h1>
@@ -102,9 +118,11 @@ export default function KnowledgePage() {
             Shared across Paraclete VM recall, Dashboard Library, and Legal Desk (<code>{data?.hubProject || 'default project'}</code>).
           </p>
         </div>
-        <button type="button" disabled={busy} className="btn btn-primary" onClick={() => postKb({ action: 'sync_all' }, 'Synced all Drive sources.')}>
-          {busy ? 'Syncing…' : 'Sync All Drive Sources'}
-        </button>
+        {!hubCurationManaged && (
+          <button type="button" disabled={busy} className="btn btn-primary" onClick={() => postKb({ action: 'sync_all' }, 'Synced all Drive sources.')}>
+            {busy ? 'Syncing…' : 'Sync All Drive Sources'}
+          </button>
+        )}
       </div>
 
       {notice && (
@@ -174,9 +192,11 @@ export default function KnowledgePage() {
                     ) : (
                       <strong>{s.title}</strong>
                     )}
-                    <button type="button" disabled={busy} className="btn btn-ghost btn-xs" onClick={() => removeItem(s.id, 'source')}>
-                      Archive
-                    </button>
+                    {!hubCurationManaged && (
+                      <button type="button" disabled={busy} className="btn btn-ghost btn-xs" onClick={() => removeItem(s.id, 'source')}>
+                        Archive
+                      </button>
+                    )}
                   </div>
                   <div className="row" style={{ gap: 6 }}>
                     <span className="badge">{s.category}</span>
@@ -202,9 +222,11 @@ export default function KnowledgePage() {
               <div key={p.id} className="kb-hit-row">
                 <div className="between">
                   <strong>{p.question}</strong>
-                  <button type="button" disabled={busy} className="btn btn-ghost btn-xs" onClick={() => removeItem(p.id, 'precedent')}>
-                    Retire
-                  </button>
+                  {!hubCurationManaged && (
+                    <button type="button" disabled={busy} className="btn btn-ghost btn-xs" onClick={() => removeItem(p.id, 'precedent')}>
+                      Retire
+                    </button>
+                  )}
                 </div>
                 <div style={{ fontSize: '0.86rem' }}>{p.approvedAnswer}</div>
                 {p.fallbackPosition && <div className="muted" style={{ fontSize: '0.8rem' }}>Fallback: {p.fallbackPosition}</div>}
@@ -217,6 +239,7 @@ export default function KnowledgePage() {
         </div>
       </div>
 
+      {!hubCurationManaged && (
       <details className="disclosure">
         <summary>
           <span>Connect Google Drive target, add reference doc, or seed precedent</span>
@@ -281,6 +304,7 @@ export default function KnowledgePage() {
           </div>
         </div>
       </details>
+      )}
     </div>
   );
 }

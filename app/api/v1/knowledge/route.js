@@ -7,6 +7,7 @@ import {
   parseCsvRows,
   parseQaRows,
   resolveKnowledgeDb,
+  resolveKnowledgeDeskAddon,
   searchCompanyKnowledge,
   syncAllRegisteredDriveSources,
   syncWorkspaceDriveTarget,
@@ -23,14 +24,16 @@ export async function GET(req) {
       const url = new URL(req.url);
       const q = url.searchParams.get('q') || '';
       const category = url.searchParams.get('category') || '';
-      const [{ projectId }, sources, precedents, hits] = await Promise.all([
+      const [{ projectId }, knowledgeDesk, sources, precedents, hits] = await Promise.all([
         resolveKnowledgeDb(ctx),
+        resolveKnowledgeDeskAddon(ctx).catch(() => null),
         listCompanySources(ctx, { category }),
         listCompanyPrecedents(ctx, { category }),
         q ? searchCompanyKnowledge(ctx, { query: q, category, limit: 15 }) : [],
       ]);
       return {
         hubProject: projectId,
+        knowledgeDesk,
         sources: sources.map(({ chunks: _c, ...meta }) => meta),
         precedents,
         hits,

@@ -111,3 +111,56 @@ test('Drive sync populates shared knowledge, intake matches sources, counsel app
   assert.equal(cleanup.deleted.company_sources, 3);
   assert.equal(cleanup.deleted.company_precedents, 2);
 });
+
+test('decideMatterQuestion submits precedent candidate to Knowledge Desk Hub via OIDC when installed', async () => {
+  const ctx = makeCtx();
+  const counsel = { type: 'human', email: 'counsel@example.com', role: 'counsel' };
+  const agent = { type: 'agent', email: 'legal@example.com', role: 'agent' };
+
+  await ctx.defaultDb.write('config/addons', {
+    knowledge_desk: {
+      installed: true,
+      url: 'https://knowledge-desk.example.com',
+      worker_url: 'https://knowledge-desk-worker.example.com',
+    },
+  });
+
+  const posted = [];
+  ctx.getWorkerIdToken = async () => 'oidc-test-token';
+  ctx.fetch = async (url, init = {}) => {
+    posted.push({ url: String(url), init, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ submission: { id: 'sub_99', submissionNumber: 'KB-SUB-1099', status: 'pending_agent' } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  const created = await createMatter(ctx, {
+    title: 'Breach Notification Window',
+    matterType: 'dpa',
+    counterparty: 'Northwind Prospect',
+    requesterEmail: 'security@northwind.example.com',
+    body: 'What is our breach SLA?',
+    isSimulation: true,
+    wakeAgent: false,
+  }, { type: 'system', email: 'intake@example.com', role: 'system' });
+
+  await saveMatterDraft(ctx, created.matter.id, {
+    subject: 'Re: Breach SLA',
+    body: 'Confirmed security incidents are reported within 24 hours.',
+  }, agent);
+
+  const dec = await decideMatterQuestion(ctx, created.matter.id, {
+    decision: 'approve_draft',
+    saveAsPrecedent: true,
+  }, counsel);
+
+  assert.equal(dec.submittedPrecedentCandidate?.id, 'sub_99');
+  assert.equal(dec.promotedPrecedent, undefined);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].url, 'https://knowledge-desk-worker.example.com/api/v1/submissions');
+  assert.equal(posted[0].init.headers.Authorization, 'Bearer oidc-test-token');
+  assert.equal(posted[0].body.kind, 'precedent_candidate');
+  assert.equal(posted[0].body.originApp, 'legal_desk');
+  assert.deepEqual(posted[0].body.rawPayload.redactTerms, ['Northwind Prospect']);
+});
