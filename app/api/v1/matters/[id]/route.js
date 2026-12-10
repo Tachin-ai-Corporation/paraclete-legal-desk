@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { runApiRoute } from '@/lib/legal/route.mjs';
 import { getMatter, updateMatter } from '@/lib/legal/matters.mjs';
+import { listObligations } from '@/lib/legal/obligations.mjs';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,7 +11,8 @@ export async function GET(req, context) {
       const { id } = await context.params;
       const data = await getMatter(ctx, decodeURIComponent(id));
       if (!data) return NextResponse.json({ error: 'Matter not found' }, { status: 404 });
-      return data;
+      const obls = await listObligations(ctx, { matterId: data.matter.id }).catch(() => ({ obligations: [] }));
+      return { ...data, obligations: obls.obligations || [] };
     },
   });
 }

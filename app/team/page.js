@@ -1,60 +1,125 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { useCopilot } from '@/components/CopilotContext.jsx';
+import { useEffect, useState, useCallback } from 'react';
+import { useReportCopilotContext } from '@/components/CopilotContext.jsx';
+import { hueFor } from '@/lib/ui-labels.js';
 
 export default function TeamPage() {
-  const { setViewContext } = useCopilot();
   const [users, setUsers] = useState([]);
+  const [actor, setActor] = useState(null);
   const [form, setForm] = useState({ email: '', name: '', role: 'counsel', title: '' });
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null);
+
+  useReportCopilotContext({ page: 'team', label: 'Legal Counsel Team' });
+
+  const load = useCallback(async () => {
+    const [bRes, uRes] = await Promise.all([
+      fetch('/api/v1/bootstrap').then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/v1/users').then((r) => (r.ok ? r.json() : null)),
+    ]);
+    if (bRes?.actor) setActor(bRes.actor);
+    if (uRes?.users) setUsers(uRes.users);
+  }, []);
 
   useEffect(() => {
-    setViewContext({ page: 'team', label: 'Legal Counsel Team' });
     load();
-  }, [setViewContext]);
+  }, [load]);
 
-  async function load() {
-    const res = await fetch('/api/v1/users');
-    if (res.ok) {
-      const d = await res.json();
-      setUsers(d.users || []);
-    }
-  }
+  const isAdmin = actor?.role === 'admin';
 
-  async function add(e) {
+  async function saveMember(e) {
     e.preventDefault();
-    const res = await fetch('/api/v1/users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form),
-    });
-    if (res.ok) {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/v1/users', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(form),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || 'Could not save member');
+      setNotice({ type: 'success', text: `Saved ${out.user.email} (${out.user.role}).` });
       setForm({ email: '', name: '', role: 'counsel', title: '' });
       await load();
+    } catch (err) {
+      setNotice({ type: 'danger', text: err.message });
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <h1 style={{ margin: 0, fontSize: '1.5rem' }}>Counsel & Admin Team Access</h1>
-      <form onSubmit={add} style={{ padding: 14, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--surface)', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <input required placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }} />
-        <input placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }} />
-        <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }}>
-          <option value="counsel">Counsel</option>
-          <option value="admin">Admin</option>
-          <option value="viewer">Viewer</option>
-        </select>
-        <input placeholder="Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }} />
-        <button type="submit" className="btn btn-primary">Save Member</button>
-      </form>
-      <div style={{ border: '1px solid var(--border)', borderRadius: 12, background: 'var(--surface)' }}>
-        {users.map((u) => (
-          <div key={u.email} style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between' }}>
-            <div><strong>{u.name}</strong> ({u.email}) — {u.title || u.role}</div>
-            <span>{u.role}</span>
+    <div className="stack">
+      <div className="page-head">
+        <div>
+          <h1>Counsel &amp; Governance Team</h1>
+          <p>Manage Legal Counsel, Admin, and read-only Viewer permissions in Legal Desk.</p>
+        </div>
+      </div>
+
+      {notice && (
+        <div className={`alert alert-${notice.type}`}>
+          <div>{notice.text}</div>
+        </div>
+      )}
+
+      {isAdmin && (
+        <form onSubmit={saveMember} className="card stack">
+          <h3>Add or Update Team Member</h3>
+          <div className="field-row">
+            <input className="input" required placeholder="counsel@example.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            <input className="input" placeholder="Full Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <select className="select" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+              <option value="counsel">Counsel</option>
+              <option value="admin">Admin</option>
+              <option value="viewer">Viewer</option>
+            </select>
+            <input className="input" placeholder="Title (e.g. General Counsel)" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            <button type="submit" disabled={busy} className="btn btn-primary btn-sm">Save Member</button>
           </div>
-        ))}
+        </form>
+      )}
+
+      <div className="card-flush">
+        <div className="card-head">
+          <h3>Active Counsel Roster ({users.length})</h3>
+        </div>
+        {users.length === 0 ? (
+          <div className="empty-state">No team members configured yet. Workspace domain users inherit counsel access unless restricted.</div>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Title</th>
+                <th>Role</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => (
+                <tr key={u.email}>
+                  <td>
+                    <div className="row" style={{ gap: 10 }}>
+                      <span className="owner-dot" style={{ '--hue': hueFor(u.email) }}>
+                        {(u.name || u.email || 'U').charAt(0).toUpperCase()}
+                      </span>
+                      <div>
+                        <strong>{u.name || u.email}</strong>
+                        <div className="muted" style={{ fontSize: '0.8rem' }}>{u.email}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>{u.title || '—'}</td>
+                  <td><span className="pill pill-busy">{u.role}</span></td>
+                  <td><span className={`pill ${u.status === 'disabled' ? 'pill-failed' : 'pill-running'}`}>{u.status || 'active'}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );

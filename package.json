@@ -12,7 +12,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --test tests/policies.test.mjs tests/audit.test.mjs tests/matters.test.mjs tests/obligations.test.mjs tests/sim-metrics.test.mjs tests/company-knowledge.test.mjs"
+    "test": "node --test tests/policies.test.mjs tests/audit.test.mjs tests/matters.test.mjs tests/obligations.test.mjs tests/sim-metrics.test.mjs tests/company-knowledge.test.mjs tests/ui-workflows.test.mjs"
   },
   "dependencies": {
     "next": "16.4.6",

@@ -1,151 +1,350 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCopilot } from './CopilotContext.jsx';
 import { SafeMarkdown } from './SafeMarkdown.jsx';
+import { formatAgo } from '@/lib/ui-labels.js';
+
+const GROUP_MS = 5 * 60_000;
+
+function groupedWith(prev, msg) {
+  if (!prev || prev.from !== msg.from || prev.pending || msg.pending) return false;
+  return Date.parse(msg.timestamp) - Date.parse(prev.timestamp) < GROUP_MS;
+}
+
+function quickSuggestions(viewContext) {
+  switch (viewContext?.page) {
+    case 'matter':
+      return ['Summarize non-standard clauses', 'Draft fallback redline language', 'Check Company Knowledge & holds'];
+    case 'queue':
+      return ['What matters need counsel first?', 'Summarize pending reviews'];
+    case 'obligations':
+      return ['Show upcoming deadlines', 'Check active litigation holds'];
+    case 'knowledge':
+      return ['Search privacy precedents', 'Summarize stale source docs'];
+    case 'audit':
+    case 'policies':
+      return ['Verify audit integrity', 'Explain active legal gates'];
+    default:
+      return ['What is in the @legal queue?'];
+  }
+}
+
+function missionDetail(m) {
+  if (m.status === 'blocked') return m.blocker || 'Needs help to continue.';
+  if (m.status === 'needs_input') return 'Waiting for your answer in chat.';
+  if (m.status === 'awaiting_approval') return 'Waiting for approval in Paraclete Dashboard.';
+  if (m.progress?.current) return `Step ${Math.min(m.progress.done + 1, m.progress.total)} of ${m.progress.total}: ${m.progress.current}`;
+  if (m.progress) return `${m.progress.done} of ${m.progress.total} steps done`;
+  return m.status;
+}
 
 export function CopilotDrawer() {
-  const { open, setOpen, viewContext, agentName } = useCopilot();
-  const [messages, setMessages] = useState([]);
-  const [presence, setPresence] = useState([]);
-  const [input, setInput] = useState('');
+  const copilot = useCopilot();
+  const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState('');
-  const endRef = useRef(null);
+  const [sendErr, setSendErr] = useState('');
+  const [showJump, setShowJump] = useState(false);
 
-  async function loadMessages() {
-    try {
-      const [mRes, pRes] = await Promise.all([
-        fetch('/api/v1/copilot/messages'),
-        fetch('/api/v1/copilot/presence'),
-      ]);
-      if (mRes.ok) {
-        const d = await mRes.json();
-        setMessages(d.messages || []);
-      }
-      if (pRes.ok) {
-        const p = await pRes.json();
-        setPresence(p.missions || []);
-      }
-    } catch {
-      // ignore background poll errors
+  const scroller = useRef(null);
+  const nearBottom = useRef(true);
+  const lastEndRef = useRef('');
+  const inputRef = useRef(null);
+
+  const isOpen = Boolean(copilot?.isOpen);
+  const messages = copilot?.messages || [];
+  const pending = copilot?.pending || null;
+  const missions = copilot?.missions || [];
+  const reply = copilot?.reply || null;
+  const agentName = copilot?.agentName || 'Legal Advisor';
+  const viewContext = copilot?.viewContext || null;
+  const canSend = copilot?.actor?.role !== 'viewer';
+
+  const items = pending ? [...messages, pending] : messages;
+  const lastItem = items[items.length - 1];
+  const endKey = `${lastItem?.id || ''}|${reply?.kind || ''}|${isOpen}`;
+
+  useLayoutEffect(() => {
+    if (!isOpen || !scroller.current) return;
+    if (endKey === lastEndRef.current) return;
+    lastEndRef.current = endKey;
+    const el = scroller.current;
+    if (nearBottom.current || lastItem?.pending) {
+      el.scrollTop = el.scrollHeight;
+      setShowJump(false);
+    } else {
+      setShowJump(true);
     }
-  }
+  }, [isOpen, endKey, lastItem]);
 
   useEffect(() => {
-    if (!open) return undefined;
-    loadMessages();
-    const timer = setInterval(loadMessages, 4000);
-    return () => clearInterval(timer);
-  }, [open]);
-
-  useEffect(() => {
-    if (open && endRef.current) {
-      endRef.current.scrollIntoView({ behavior: 'smooth' });
+    if (isOpen) {
+      requestAnimationFrame(() => inputRef.current?.focus());
     }
-  }, [messages.length, open]);
+  }, [isOpen]);
 
-  async function send(e) {
-    e.preventDefault();
-    const text = input.trim();
-    if (!text || sending) return;
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = '';
+    if (draft) el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
+  }, [draft]);
+
+  if (!copilot || !isOpen) return null;
+
+  async function submitText(textToSend) {
+    if (sending || !canSend) return;
+    const clean = String(textToSend || '').trim();
+    if (!clean) return;
     setSending(true);
-    setError('');
-    try {
-      const res = await fetch('/api/v1/copilot/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, context: viewContext }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setInput('');
-      if (data.message) setMessages((prev) => [...prev, data.message]);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSending(false);
+    setSendErr('');
+    const err = await copilot.sendMessage(clean);
+    setSending(false);
+    if (err) {
+      setSendErr(err);
+    } else if (textToSend === draft) {
+      setDraft('');
     }
+    requestAnimationFrame(() => inputRef.current?.focus());
   }
 
-  if (!open) return null;
+  function onScroll() {
+    const el = scroller.current;
+    if (!el) return;
+    nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+    if (nearBottom.current && showJump) setShowJump(false);
+  }
+
+  function jumpToBottom() {
+    if (!scroller.current) return;
+    scroller.current.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' });
+    setShowJump(false);
+  }
+
+  const chips = quickSuggestions(viewContext);
 
   return (
-    <aside
-      style={{
-        position: 'fixed',
-        top: 0,
-        right: 0,
-        bottom: 0,
-        width: 'min(420px, 100vw)',
-        background: 'var(--surface)',
-        borderLeft: '1px solid var(--border)',
-        zIndex: 60,
-        display: 'flex',
-        flexDirection: 'column',
-        boxShadow: '-12px 0 32px rgba(0,0,0,0.12)',
-      }}
-    >
-      <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span className="orb" />
-        <div style={{ flex: 1 }}>
-          <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>{agentName} Copilot</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-            {viewContext?.label ? `Context: ${viewContext.label}` : 'Legal Desk Advisory Assistant'}
+    <aside className="copilot-drawer" aria-label={`${agentName} Copilot`}>
+      <div className="copilot-head">
+        <div className="row" style={{ gap: 10 }}>
+          <span className="orb" aria-hidden="true" />
+          <div>
+            <strong>{agentName} Copilot</strong>
+            <div className="muted" style={{ fontSize: '0.75rem' }}>Advisory only · Ctrl/⌘ + K</div>
           </div>
         </div>
-        <button className="btn" onClick={() => setOpen(false)} style={{ padding: '4px 10px' }}>Close</button>
+        <div className="row" style={{ gap: 6 }}>
+          {copilot.agentDashboardUrl && (
+            <a
+              href={copilot.agentDashboardUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-ghost btn-xs"
+              title="Open full Paraclete Dashboard"
+            >
+              Full chat ↗
+            </a>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs"
+            onClick={() => copilot.setIsOpen(false)}
+            aria-label="Close Copilot"
+          >
+            ✕
+          </button>
+        </div>
       </div>
 
-      {presence.length > 0 && (
-        <div style={{ padding: '8px 16px', background: 'var(--accent-soft)', fontSize: '0.8rem', borderBottom: '1px solid var(--border)' }}>
-          Active tasks: {presence.map((m) => m.title).join(', ')}
+      <div className="copilot-context-bar">
+        <div className="copilot-context-label" title={viewContext?.label || 'Legal Desk'}>
+          <span className="muted">Looking at:</span>{' '}
+          <strong>{viewContext?.label || 'Legal Desk'}</strong>
         </div>
-      )}
+        <button
+          type="button"
+          className={`picker-tab ${copilot.includeContext ? 'is-active' : ''}`}
+          onClick={() => copilot.setIncludeContext((v) => !v)}
+          title="Include what is currently on your screen with your message"
+        >
+          Context {copilot.includeContext ? 'On' : 'Off'}
+        </button>
+      </div>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {messages.length === 0 && (
-          <div style={{ color: 'var(--muted)', fontSize: '0.88rem' }}>
-            Ask {agentName} to check a playbook deviation, summarize cross-references, or prepare an alternate fallback clause. Advisory only — counsel makes final calls.
+      <div ref={scroller} className="copilot-log" onScroll={onScroll} role="log" aria-label="Copilot messages">
+        {copilot.earlier?.hasMore && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs"
+            style={{ alignSelf: 'center' }}
+            disabled={copilot.earlier.loading}
+            onClick={copilot.loadEarlier}
+          >
+            {copilot.earlier.loading ? 'Loading…' : 'Load earlier messages'}
+          </button>
+        )}
+
+        {copilot.loading && items.length === 0 && (
+          <p className="muted" style={{ textAlign: 'center', marginTop: 24 }}>Loading conversation…</p>
+        )}
+
+        {!copilot.loading && items.length === 0 && (
+          <div className="copilot-welcome">
+            <span className="orb" style={{ width: 38, height: 38 }} aria-hidden="true" />
+            <h3>Ask {agentName}</h3>
+            <p className="muted">
+              {agentName} automatically sees whichever matter, redline package, obligation, or policy screen you have open. Counsel makes every binding legal decision.
+            </p>
           </div>
         )}
-        {messages.map((m) => (
-          <div
-            key={m.id}
-            style={{
-              alignSelf: m.from === 'user' ? 'flex-end' : 'flex-start',
-              maxWidth: '90%',
-              padding: '10px 12px',
-              borderRadius: 10,
-              background: m.from === 'user' ? 'var(--accent-soft)' : 'var(--surface-2)',
-              border: '1px solid var(--border)',
-              fontSize: '0.88rem',
-            }}
-          >
-            <div style={{ fontSize: '0.72rem', color: 'var(--muted)', marginBottom: 4 }}>
-              {m.sender_name || m.from}
-            </div>
-            <SafeMarkdown>{m.text}</SafeMarkdown>
+
+        {items.map((m, idx) => {
+          const fromAgent = m.from === 'agent';
+          const grouped = groupedWith(items[idx - 1], m);
+          const ts = m.timestamp ? Date.parse(m.timestamp) : null;
+          const rel = ts ? formatAgo(Math.max(0, Date.now() - ts)) : '';
+          const unpicked = reply?.kind === 'not_picked_up' && reply.id === m.id;
+
+          return (
+            <article key={m.id} className={`copilot-msg ${fromAgent ? 'is-agent' : 'is-user'} ${grouped ? 'is-grouped' : ''}`}>
+              {!grouped && (
+                <div className="copilot-msg-meta">
+                  <span>{fromAgent ? (m.sender_name || agentName) : 'You'}</span>
+                  {m.pending ? <span>Sending…</span> : (
+                    <time dateTime={m.timestamp || undefined} title={m.timestamp ? new Date(m.timestamp).toLocaleString() : ''}>
+                      {rel === 'now' ? 'just now' : `${rel} ago`}
+                    </time>
+                  )}
+                </div>
+              )}
+
+              {fromAgent ? (
+                <div className="copilot-agent-body">
+                  <SafeMarkdown>{m.text}</SafeMarkdown>
+                </div>
+              ) : (
+                <div className="copilot-user-bubble">
+                  <div>{m.text}</div>
+                  {m.view_context?.label && (
+                    <div className="copilot-ctx-chip">
+                      on {m.view_context.matterNumber || m.view_context.label}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {unpicked && (
+                <p className="muted" style={{ fontSize: '0.76rem', margin: '4px 0 0' }}>
+                  {agentName} hasn&apos;t picked this up yet — the VM may be busy or restarting.
+                </p>
+              )}
+            </article>
+          );
+        })}
+
+        {reply && reply.kind !== 'not_picked_up' && (
+          <div className="copilot-typing" role="status">
+            <span className="copilot-dots" aria-hidden="true"><span /><span /><span /></span>
+            <span>
+              {reply.kind === 'working'
+                ? `${agentName} is working on "${reply.title}"`
+                : `${agentName} is thinking…`}
+            </span>
           </div>
-        ))}
-        <div ref={endRef} />
+        )}
       </div>
 
-      {error && (
-        <div style={{ padding: '6px 16px', color: '#b91c1c', fontSize: '0.82rem' }}>{error}</div>
+      {showJump && (
+        <button type="button" className="btn btn-secondary btn-xs copilot-jump" onClick={jumpToBottom}>
+          New messages ↓
+        </button>
       )}
 
-      <form onSubmit={send} style={{ padding: 12, borderTop: '1px solid var(--border)', display: 'flex', gap: 8 }}>
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={`Message ${agentName}…`}
-          style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)' }}
-        />
-        <button type="submit" disabled={sending || !input.trim()} className="btn btn-primary">
-          {sending ? '…' : 'Send'}
-        </button>
-      </form>
+      {missions.length > 0 && (
+        <div className="copilot-presence" aria-label="Active missions">
+          {missions.map((m) => (
+            <div key={m.id} className="copilot-mission">
+              <div className="between" style={{ gap: 8 }}>
+                {copilot.agentDashboardUrl ? (
+                  <a
+                    href={`${copilot.agentDashboardUrl}/work/${encodeURIComponent(m.id)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="copilot-mission-title"
+                  >
+                    {m.title} ↗
+                  </a>
+                ) : (
+                  <strong className="copilot-mission-title">{m.title}</strong>
+                )}
+                <span className="pill pill-busy">{m.status}</span>
+              </div>
+              <div className="muted" style={{ fontSize: '0.76rem' }}>{missionDetail(m)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="copilot-foot">
+        {canSend && chips.length > 0 && (
+          <div className="copilot-chips">
+            {chips.map((c) => (
+              <button
+                key={c}
+                type="button"
+                className="picker-tab"
+                disabled={sending}
+                onClick={() => submitText(c)}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {sendErr && (
+          <div className="alert alert-danger" style={{ padding: '8px 11px', fontSize: '0.8rem' }}>
+            <div>{sendErr}</div>
+          </div>
+        )}
+
+        {canSend ? (
+          <form
+            className="copilot-composer"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitText(draft);
+            }}
+          >
+            <textarea
+              ref={inputRef}
+              rows={1}
+              className="copilot-input"
+              disabled={sending}
+              placeholder={
+                copilot.includeContext && viewContext?.matterNumber
+                  ? `Ask ${agentName} about ${viewContext.matterNumber}…`
+                  : `Ask ${agentName}…`
+              }
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submitText(draft);
+                }
+              }}
+            />
+            <button type="submit" className="btn btn-primary btn-sm" disabled={sending || !draft.trim()}>
+              {sending ? '…' : 'Send'}
+            </button>
+          </form>
+        ) : (
+          <p className="muted" style={{ fontSize: '0.8rem', margin: 0 }}>
+            Viewer role is read-only. Ask an admin for Counsel access to message {agentName}.
+          </p>
+        )}
+      </div>
     </aside>
   );
 }

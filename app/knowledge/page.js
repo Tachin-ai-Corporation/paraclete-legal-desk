@@ -1,19 +1,18 @@
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
-import { useCopilot } from '@/components/CopilotContext.jsx';
+import { useState, useCallback, useEffect } from 'react';
+import { useReportCopilotContext } from '@/components/CopilotContext.jsx';
+import { driveDocUrl } from '@/lib/ui-labels.js';
 
 const CATEGORIES = ['all', 'product', 'security', 'privacy', 'legal', 'finance', 'operations', 'general'];
 
 export default function KnowledgePage() {
-  const { setViewContext } = useCopilot();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [err, setErr] = useState('');
+  const [notice, setNotice] = useState(null);
 
   const [driveUrl, setDriveUrl] = useState('');
   const [driveCat, setDriveCat] = useState('security');
@@ -28,9 +27,7 @@ export default function KnowledgePage() {
   const [qFallback, setQFallback] = useState('');
   const [qCat, setQCat] = useState('security');
 
-  useEffect(() => {
-    setViewContext({ page: 'knowledge', label: 'Company Knowledge & Precedents', query, category });
-  }, [query, category, setViewContext]);
+  useReportCopilotContext({ page: 'knowledge', label: 'Company Knowledge & Precedents', query, category });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -44,7 +41,7 @@ export default function KnowledgePage() {
       if (!res.ok) throw new Error(json.error || `Failed (${res.status})`);
       setData(json);
     } catch (e) {
-      setErr(e.message);
+      setNotice({ type: 'danger', text: e.message });
     } finally {
       setLoading(false);
     }
@@ -56,20 +53,19 @@ export default function KnowledgePage() {
 
   async function postKb(payload, successMsg) {
     setBusy(true);
-    setErr('');
-    setMsg('');
+    setNotice(null);
     try {
       const res = await fetch('/api/v1/knowledge', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || `Failed (${res.status})`);
-      setMsg(successMsg);
+      setNotice({ type: 'success', text: successMsg });
       await load();
     } catch (e) {
-      setErr(e.message);
+      setNotice({ type: 'danger', text: e.message });
     } finally {
       setBusy(false);
     }
@@ -77,17 +73,17 @@ export default function KnowledgePage() {
 
   async function removeItem(id, itemType) {
     setBusy(true);
-    setErr('');
+    setNotice(null);
     try {
       const res = await fetch(`/api/v1/knowledge/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ itemType }),
       });
       if (!res.ok) throw new Error('Failed to update item');
       await load();
     } catch (e) {
-      setErr(e.message);
+      setNotice({ type: 'danger', text: e.message });
     } finally {
       setBusy(false);
     }
@@ -98,155 +94,193 @@ export default function KnowledgePage() {
   const hits = data?.hits || [];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+    <div className="stack">
+      <div className="page-head">
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.45rem' }}>Company Knowledge &amp; Precedent Bank</h1>
-          <p style={{ margin: '4px 0 0', color: 'var(--muted)', fontSize: '0.9rem' }}>
-            Shared across Paraclete VM skills (`kb-search`), Dashboard Library, and Legal Desk ({data?.hubProject || 'default project'}).
+          <h1>Company Knowledge &amp; Precedent Bank</h1>
+          <p>
+            Shared across Paraclete VM recall, Dashboard Library, and Legal Desk (<code>{data?.hubProject || 'default project'}</code>).
           </p>
         </div>
-        <button disabled={busy} className="btn btn-primary" onClick={() => postKb({ action: 'sync_all' }, 'Synced all Drive sources.')}>
-          Sync All Drive Sources
+        <button type="button" disabled={busy} className="btn btn-primary" onClick={() => postKb({ action: 'sync_all' }, 'Synced all Drive sources.')}>
+          {busy ? 'Syncing…' : 'Sync All Drive Sources'}
         </button>
       </div>
 
-      {msg && <div style={{ padding: 10, borderRadius: 8, background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0' }}>{msg}</div>}
-      {err && <div style={{ padding: 10, borderRadius: 8, background: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca' }}>{err}</div>}
+      {notice && (
+        <div className={`alert alert-${notice.type}`}>
+          <div>{notice.text}</div>
+        </div>
+      )}
 
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <div className="view-bar">
+        <div className="view-tabs" role="tablist" aria-label="Knowledge categories">
+          {CATEGORIES.map((c) => (
+            <button
+              key={c}
+              type="button"
+              role="tab"
+              aria-selected={category === c}
+              className={`view-tab ${category === c ? 'is-active' : ''}`}
+              onClick={() => setCategory(c)}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
         <input
+          className="input"
+          style={{ width: 280, minHeight: 32, padding: '4px 10px', fontSize: '0.84rem' }}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search product architecture, security posture, DPAs, or approved precedents…"
-          style={{ flex: 1, minWidth: 260, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)' }}
+          placeholder="Search product, security posture, precedents…"
         />
-        {CATEGORIES.map((c) => (
-          <button key={c} className={category === c ? 'btn btn-primary' : 'btn'} onClick={() => setCategory(c)}>
-            {c}
-          </button>
-        ))}
       </div>
 
       {query.trim() && hits.length > 0 && (
-        <section style={{ padding: 16, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--surface)' }}>
-          <h2 style={{ margin: '0 0 10px', fontSize: '1.05rem' }}>Search Matches ({hits.length})</h2>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {hits.map((h) => (
-              <div key={h.id} style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)' }}>
-                <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-                  <strong>{h.hitType.toUpperCase()}</strong> · {h.category} {h.isStale ? `· STALE (${h.ageDays}d)` : ''} {h.approvedBy ? `· Approved by ${h.approvedBy}` : ''}
-                </div>
-                <div style={{ fontWeight: 600 }}>{h.title}</div>
-                <div style={{ fontSize: '0.88rem', marginTop: 4 }}>{h.snippet}</div>
+        <div className="card stack">
+          <h3>Top Search Matches ({hits.length})</h3>
+          {hits.map((h) => (
+            <div key={h.id} className="kb-hit-row">
+              <div className="row" style={{ gap: 6 }}>
+                <span className={`pill ${h.hitType === 'precedent' ? 'pill-running' : 'pill-cyan'}`}>{h.hitType}</span>
+                <span className="badge">{h.category}</span>
+                {h.isStale && <span className="badge badgeWarn">Stale ({h.ageDays}d)</span>}
+                <strong>{h.title}</strong>
               </div>
-            ))}
-          </div>
-        </section>
+              <div className="muted" style={{ fontSize: '0.84rem' }}>{h.snippet}</div>
+            </div>
+          ))}
+        </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
-        <section style={{ padding: 16, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--surface)' }}>
-          <h2 style={{ margin: '0 0 12px', fontSize: '1.05rem' }}>Living Source Documents ({sources.length})</h2>
-          {loading && !data ? <div>Loading sources…</div> : sources.length === 0 ? (
-            <div style={{ color: 'var(--muted)', fontSize: '0.88rem' }}>No synced Drive folders or documents yet.</div>
+      <div className="detail-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))' }}>
+        <div className="card stack">
+          <h3>Living Source Documents ({sources.length})</h3>
+          {loading && !data ? (
+            <div className="muted">Loading sources…</div>
+          ) : sources.length === 0 ? (
+            <div className="muted">No synced Drive folders or reference docs yet.</div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {sources.map((s) => (
-                <div key={s.id} style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <strong>{s.title}</strong>
-                    <button disabled={busy} className="btn" onClick={() => removeItem(s.id, 'source')}>Archive</button>
+            sources.map((s) => {
+              const href = driveDocUrl(s.driveId, s.webViewLink);
+              return (
+                <div key={s.id} className="kb-hit-row">
+                  <div className="between">
+                    {href ? (
+                      <a href={href} target="_blank" rel="noopener noreferrer">
+                        <strong>{s.title}</strong> ↗
+                      </a>
+                    ) : (
+                      <strong>{s.title}</strong>
+                    )}
+                    <button type="button" disabled={busy} className="btn btn-ghost btn-xs" onClick={() => removeItem(s.id, 'source')}>
+                      Archive
+                    </button>
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                    {s.category} · {s.kind} · {s.isStale ? `STALE (${s.ageDays}d)` : 'Fresh'} {s.driveId ? `· drive:${s.driveId}` : ''}
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="badge">{s.category}</span>
+                    <span className="badge">{s.kind}</span>
+                    <span className={`pill ${s.isStale ? 'pill-created' : 'pill-running'}`}>
+                      {s.isStale ? `Stale (${s.ageDays}d)` : 'Fresh'}
+                    </span>
                   </div>
                 </div>
-              ))}
-            </div>
+              );
+            })
           )}
-        </section>
+        </div>
 
-        <section style={{ padding: 16, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--surface)' }}>
-          <h2 style={{ margin: '0 0 12px', fontSize: '1.05rem' }}>Counsel-Approved Q&amp;A Precedents ({precedents.length})</h2>
-          {loading && !data ? <div>Loading precedents…</div> : precedents.length === 0 ? (
-            <div style={{ color: 'var(--muted)', fontSize: '0.88rem' }}>No precedents recorded yet.</div>
+        <div className="card stack">
+          <h3>Approved Q&amp;A Precedents ({precedents.length})</h3>
+          {loading && !data ? (
+            <div className="muted">Loading precedents…</div>
+          ) : precedents.length === 0 ? (
+            <div className="muted">No precedents recorded yet.</div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {precedents.map((p) => (
-                <div key={p.id} style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <strong>{p.question}</strong>
-                    <button disabled={busy} className="btn" onClick={() => removeItem(p.id, 'precedent')}>Retire</button>
-                  </div>
-                  <div style={{ fontSize: '0.88rem', marginTop: 4 }}>{p.approvedAnswer}</div>
-                  {p.fallbackPosition && <div style={{ fontSize: '0.82rem', color: 'var(--muted)', marginTop: 2 }}>Fallback: {p.fallbackPosition}</div>}
-                  <div style={{ fontSize: '0.76rem', color: 'var(--muted)', marginTop: 4 }}>
-                    {p.category} · Approved by {p.approvedBy} {p.sourceRef ? `· ${p.sourceRef}` : ''}
-                  </div>
+            precedents.map((p) => (
+              <div key={p.id} className="kb-hit-row">
+                <div className="between">
+                  <strong>{p.question}</strong>
+                  <button type="button" disabled={busy} className="btn btn-ghost btn-xs" onClick={() => removeItem(p.id, 'precedent')}>
+                    Retire
+                  </button>
                 </div>
-              ))}
-            </div>
+                <div style={{ fontSize: '0.86rem' }}>{p.approvedAnswer}</div>
+                {p.fallbackPosition && <div className="muted" style={{ fontSize: '0.8rem' }}>Fallback: {p.fallbackPosition}</div>}
+                <div className="hint">
+                  {p.category} · Approved by {p.approvedBy}{p.sourceRef ? ` · ${p.sourceRef}` : ''}
+                </div>
+              </div>
+            ))
           )}
-        </section>
+        </div>
       </div>
 
-      <section style={{ padding: 16, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--surface)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            postKb({ action: 'sync_drive', drive: driveUrl.trim(), category: driveCat, qaSheet, force: true }, 'Drive target synced cleanly.')
-              .then(() => setDriveUrl(''));
-          }}
-          style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
-        >
-          <h3 style={{ margin: 0, fontSize: '0.96rem' }}>Connect Google Drive Folder / Doc / Q&amp;A Sheet</h3>
-          <input value={driveUrl} onChange={(e) => setDriveUrl(e.target.value)} placeholder="Drive folder, Doc, or Sheet URL/id" required style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }} />
-          <select value={driveCat} onChange={(e) => setDriveCat(e.target.value)} style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }}>
-            {CATEGORIES.filter((c) => c !== 'all').map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: '0.85rem' }}>
-            <input type="checkbox" checked={qaSheet} onChange={(e) => setQaSheet(e.target.checked)} />
-            Import Google Sheet rows as approved Q&amp;A precedents
-          </label>
-          <button disabled={busy} className="btn btn-primary">Sync Drive Target</button>
-        </form>
+      <details className="disclosure">
+        <summary>
+          <span>Connect Google Drive target, add reference doc, or seed precedent</span>
+          <span className="hint">3 quick forms</span>
+        </summary>
+        <div className="disclosure-body">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
+            <form
+              className="stack-sm"
+              onSubmit={(e) => {
+                e.preventDefault();
+                postKb({ action: 'sync_drive', drive: driveUrl.trim(), category: driveCat, qaSheet, force: true }, 'Drive target synced cleanly.')
+                  .then(() => setDriveUrl(''));
+              }}
+            >
+              <h4>Connect Drive Folder / Doc / Sheet</h4>
+              <input className="input" value={driveUrl} onChange={(e) => setDriveUrl(e.target.value)} placeholder="Drive folder, Doc, or Sheet URL/id" required />
+              <select className="select" value={driveCat} onChange={(e) => setDriveCat(e.target.value)}>
+                {CATEGORIES.filter((c) => c !== 'all').map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <label className="row" style={{ gap: 6, fontSize: '0.84rem' }}>
+                <input type="checkbox" checked={qaSheet} onChange={(e) => setQaSheet(e.target.checked)} />
+                <span>Import Sheet rows as Q&amp;A precedents</span>
+              </label>
+              <button type="submit" disabled={busy} className="btn btn-primary btn-sm">Sync Drive Target</button>
+            </form>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            postKb({ title: docTitle, category: docCat, content: docContent }, `Added reference doc "${docTitle}".`)
-              .then(() => { setDocTitle(''); setDocContent(''); });
-          }}
-          style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
-        >
-          <h3 style={{ margin: 0, fontSize: '0.96rem' }}>Add Internal Source Document</h3>
-          <input value={docTitle} onChange={(e) => setDocTitle(e.target.value)} placeholder="Title (e.g. Product Architecture Spec)" required style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }} />
-          <select value={docCat} onChange={(e) => setDocCat(e.target.value)} style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }}>
-            {CATEGORIES.filter((c) => c !== 'all').map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <textarea value={docContent} onChange={(e) => setDocContent(e.target.value)} rows={3} placeholder="Markdown / plain-text source facts…" required style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }} />
-          <button disabled={busy} className="btn">Save Reference Doc</button>
-        </form>
+            <form
+              className="stack-sm"
+              onSubmit={(e) => {
+                e.preventDefault();
+                postKb({ title: docTitle, category: docCat, content: docContent }, `Added source "${docTitle}".`)
+                  .then(() => { setDocTitle(''); setDocContent(''); });
+              }}
+            >
+              <h4>Add Internal Source Document</h4>
+              <input className="input" value={docTitle} onChange={(e) => setDocTitle(e.target.value)} placeholder="Document title" required />
+              <select className="select" value={docCat} onChange={(e) => setDocCat(e.target.value)}>
+                {CATEGORIES.filter((c) => c !== 'all').map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <textarea className="textarea" value={docContent} onChange={(e) => setDocContent(e.target.value)} rows={3} placeholder="Authoritative Markdown or text…" required />
+              <button type="submit" disabled={busy} className="btn btn-secondary btn-sm">Save Reference Doc</button>
+            </form>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            postKb({ action: 'add_precedent', category: qCat, question: qPrompt, approvedAnswer: qAnswer, fallbackPosition: qFallback }, 'Saved approved Q&A precedent.')
-              .then(() => { setQPrompt(''); setQAnswer(''); setQFallback(''); });
-          }}
-          style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
-        >
-          <h3 style={{ margin: 0, fontSize: '0.96rem' }}>Add Approved Q&amp;A / Fallback Precedent</h3>
-          <select value={qCat} onChange={(e) => setQCat(e.target.value)} style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }}>
-            {CATEGORIES.filter((c) => c !== 'all').map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <input value={qPrompt} onChange={(e) => setQPrompt(e.target.value)} placeholder="Question or clause topic" required style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }} />
-          <textarea value={qAnswer} onChange={(e) => setQAnswer(e.target.value)} rows={2} placeholder="Approved answer" required style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }} />
-          <input value={qFallback} onChange={(e) => setQFallback(e.target.value)} placeholder="Optional fallback position" style={{ padding: 8, borderRadius: 8, border: '1px solid var(--border)' }} />
-          <button disabled={busy} className="btn">Save Precedent</button>
-        </form>
-      </section>
+            <form
+              className="stack-sm"
+              onSubmit={(e) => {
+                e.preventDefault();
+                postKb({ action: 'add_precedent', category: qCat, question: qPrompt, approvedAnswer: qAnswer, fallbackPosition: qFallback }, 'Saved approved precedent.')
+                  .then(() => { setQPrompt(''); setQAnswer(''); setQFallback(''); });
+              }}
+            >
+              <h4>Add Approved Q&amp;A / Fallback</h4>
+              <select className="select" value={qCat} onChange={(e) => setQCat(e.target.value)}>
+                {CATEGORIES.filter((c) => c !== 'all').map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <input className="input" value={qPrompt} onChange={(e) => setQPrompt(e.target.value)} placeholder="Question or clause topic" required />
+              <textarea className="textarea" value={qAnswer} onChange={(e) => setQAnswer(e.target.value)} rows={2} placeholder="Approved answer" required />
+              <input className="input" value={qFallback} onChange={(e) => setQFallback(e.target.value)} placeholder="Optional fallback position" />
+              <button type="submit" disabled={busy} className="btn btn-secondary btn-sm">Save Precedent</button>
+            </form>
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

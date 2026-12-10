@@ -1,15 +1,17 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { useCopilot } from '@/components/CopilotContext.jsx';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useReportCopilotContext } from '@/components/CopilotContext.jsx';
+import { driveDocUrl } from '@/lib/ui-labels.js';
 
 export default function PoliciesPage() {
-  const { setViewContext } = useCopilot();
   const [policies, setPolicies] = useState([]);
   const [kbDocs, setKbDocs] = useState([]);
 
+  useReportCopilotContext({ page: 'policies', label: 'Legal Governance Policies & Playbooks' });
+
   useEffect(() => {
-    setViewContext({ page: 'policies', label: 'Legal Policies & Playbooks' });
     fetch('/api/v1/policies')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -18,44 +20,68 @@ export default function PoliciesPage() {
           setKbDocs(d.kbDocs || []);
         }
       });
-  }, [setViewContext]);
+  }, []);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <div>
-        <h1 style={{ margin: 0, fontSize: '1.5rem' }}>Legal Governance Policies & Synced Playbooks</h1>
-        <div style={{ color: 'var(--muted)', fontSize: '0.9rem', marginTop: 4 }}>
-          Code-enforced counsel gates and read-only playbook snapshots
+    <div className="stack">
+      <div className="page-head">
+        <div>
+          <h1>Legal Governance Policies &amp; Playbooks</h1>
+          <p>Code-enforced counsel review gates and read-only synced Corporate Legal Playbook snapshots.</p>
         </div>
+        <Link href="/audit" className="btn btn-secondary btn-sm">Open Audit Ledger →</Link>
       </div>
 
-      <div style={{ display: 'grid', gap: 12 }}>
-        {policies.map((p) => (
-          <div key={p.id} style={{ padding: 16, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--surface)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong>{p.name}</strong>
-              <code style={{ fontSize: '0.78rem' }}>{p.id}</code>
-            </div>
-            <div style={{ fontSize: '0.88rem', color: 'var(--muted)', marginTop: 4 }}>{p.description}</div>
-            <div style={{ fontSize: '0.8rem', marginTop: 8 }}>
-              Framework: <strong>{p.framework}</strong> · Block auto-reply: <strong>{String(p.guardrails?.blockAutoReply !== false)}</strong> · Approver: <strong>{p.guardrails?.requireApproverRole || 'counsel'}</strong>
-            </div>
-          </div>
-        ))}
+      <div className="card-flush">
+        <div className="card-head">
+          <h3>Enforced Policies ({policies.length})</h3>
+        </div>
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Policy</th>
+              <th>Framework</th>
+              <th>Outbound Gate</th>
+              <th>Approver</th>
+            </tr>
+          </thead>
+          <tbody>
+            {policies.map((p) => (
+              <tr key={p.id}>
+                <td>
+                  <strong>{p.name}</strong>
+                  <div className="muted" style={{ fontSize: '0.8rem' }}>{p.description}</div>
+                </td>
+                <td><span className="badge">{p.framework}</span></td>
+                <td>
+                  <span className={`pill ${p.guardrails?.blockAutoReply !== false ? 'pill-busy' : 'pill-running'}`}>
+                    {p.guardrails?.blockAutoReply !== false ? 'Human Counsel Required' : 'Advisory'}
+                  </span>
+                </td>
+                <td>{p.guardrails?.requireApproverRole || 'counsel'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
 
-      <section style={{ padding: 16, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--surface)' }}>
-        <h2 style={{ margin: '0 0 10px', fontSize: '1.05rem' }}>Synced Read-Only Playbook Docs</h2>
+      <div className="card stack">
+        <h3>Synced Read-Only Playbook Docs ({kbDocs.length})</h3>
         {kbDocs.length === 0 ? (
-          <div style={{ color: 'var(--muted)', fontSize: '0.86rem' }}>No Google Docs playbooks synced yet. Use <code>legal-policy sync-doc &lt;doc-id&gt;</code>.</div>
+          <div className="muted">No Google Docs playbooks synced yet. Use <code>legal-policy sync-doc &lt;doc-id&gt;</code> or the Knowledge page.</div>
         ) : (
           kbDocs.map((d) => (
-            <div key={d.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
-              <strong>{d.title}</strong> · <code>{d.id}</code> · {d.length} chars · Synced {d.syncedAt}
+            <div key={d.id} className="kb-hit-row">
+              <div className="between">
+                <a href={driveDocUrl(d.id)} target="_blank" rel="noopener noreferrer">
+                  <strong>{d.title}</strong> ↗
+                </a>
+                <span className="hint">{d.length} chars · Synced {d.syncedAt}</span>
+              </div>
             </div>
           ))
         )}
-      </section>
+      </div>
     </div>
   );
 }
