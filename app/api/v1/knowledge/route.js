@@ -24,16 +24,22 @@ export async function GET(req) {
       const url = new URL(req.url);
       const q = url.searchParams.get('q') || '';
       const category = url.searchParams.get('category') || '';
-      const [{ projectId }, knowledgeDesk, sources, precedents, hits] = await Promise.all([
+      const layer = url.searchParams.get('layer') || 'all';
+      const [{ projectId }, knowledgeDesk, allSources, allPrecedents, allHits] = await Promise.all([
         resolveKnowledgeDb(ctx),
         resolveKnowledgeDeskAddon(ctx).catch(() => null),
         listCompanySources(ctx, { category }),
         listCompanyPrecedents(ctx, { category }),
         q ? searchCompanyKnowledge(ctx, { query: q, category, limit: 15 }) : [],
       ]);
+      const matchLayer = (itemLayer) => layer === 'all' || (itemLayer || 'core') === layer;
+      const sources = allSources.filter((s) => matchLayer(s.knowledgeLayer));
+      const precedents = layer === 'pulse' ? [] : allPrecedents;
+      const hits = allHits.filter((h) => matchLayer(h.knowledgeLayer || 'core'));
       return {
         hubProject: projectId,
         knowledgeDesk,
+        layer,
         sources: sources.map(({ chunks: _c, ...meta }) => meta),
         precedents,
         hits,

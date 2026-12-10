@@ -4,11 +4,12 @@ import { useState, useCallback, useEffect } from 'react';
 import { useReportCopilotContext } from '@/components/CopilotContext.jsx';
 import { driveDocUrl } from '@/lib/ui-labels.js';
 
-const CATEGORIES = ['all', 'product', 'security', 'privacy', 'legal', 'finance', 'operations', 'general'];
+const CATEGORIES = ['all', 'strategy', 'product', 'security', 'privacy', 'legal', 'customer', 'finance', 'operations', 'general'];
 
 export default function KnowledgePage() {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
+  const [layer, setLayer] = useState('all');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -35,6 +36,7 @@ export default function KnowledgePage() {
       const qs = new URLSearchParams({
         ...(query.trim() ? { q: query.trim() } : {}),
         ...(category !== 'all' ? { category } : {}),
+        ...(layer !== 'all' ? { layer } : {}),
       }).toString();
       const res = await fetch(`/api/v1/knowledge?${qs}`);
       const json = await res.json();
@@ -45,7 +47,7 @@ export default function KnowledgePage() {
     } finally {
       setLoading(false);
     }
-  }, [query, category]);
+  }, [query, category, layer]);
 
   useEffect(() => {
     load();
@@ -143,6 +145,20 @@ export default function KnowledgePage() {
               onClick={() => setCategory(c)}
             >
               {c}
+            </button>
+          ))}
+        </div>
+        <div className="view-tabs" role="tablist" aria-label="Knowledge layers">
+          {['all', 'core', 'pulse'].map((l) => (
+            <button
+              key={l}
+              type="button"
+              role="tab"
+              aria-selected={layer === l}
+              className={`view-tab ${layer === l ? 'is-active' : ''}`}
+              onClick={() => setLayer(l)}
+            >
+              {l === 'all' ? 'All Layers' : (l === 'core' ? 'Core Canon' : 'Live Pulse')}
             </button>
           ))}
         </div>
@@ -256,12 +272,40 @@ export default function KnowledgePage() {
               }}
             >
               <h4>Connect Drive Folder / Doc / Sheet</h4>
-              <input className="input" value={driveUrl} onChange={(e) => setDriveUrl(e.target.value)} placeholder="Drive folder, Doc, or Sheet URL/id" required />
+              <div className="view-tabs" role="tablist" aria-label="Knowledge layers">
+          {['all', 'core', 'pulse'].map((l) => (
+            <button
+              key={l}
+              type="button"
+              role="tab"
+              aria-selected={layer === l}
+              className={`view-tab ${layer === l ? 'is-active' : ''}`}
+              onClick={() => setLayer(l)}
+            >
+              {l === 'all' ? 'All Layers' : (l === 'core' ? 'Core Canon' : 'Live Pulse')}
+            </button>
+          ))}
+        </div>
+        <input className="input" value={driveUrl} onChange={(e) => setDriveUrl(e.target.value)} placeholder="Drive folder, Doc, or Sheet URL/id" required />
               <select className="select" value={driveCat} onChange={(e) => setDriveCat(e.target.value)}>
                 {CATEGORIES.filter((c) => c !== 'all').map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
               <label className="row" style={{ gap: 6, fontSize: '0.84rem' }}>
-                <input type="checkbox" checked={qaSheet} onChange={(e) => setQaSheet(e.target.checked)} />
+                <div className="view-tabs" role="tablist" aria-label="Knowledge layers">
+          {['all', 'core', 'pulse'].map((l) => (
+            <button
+              key={l}
+              type="button"
+              role="tab"
+              aria-selected={layer === l}
+              className={`view-tab ${layer === l ? 'is-active' : ''}`}
+              onClick={() => setLayer(l)}
+            >
+              {l === 'all' ? 'All Layers' : (l === 'core' ? 'Core Canon' : 'Live Pulse')}
+            </button>
+          ))}
+        </div>
+        <input type="checkbox" checked={qaSheet} onChange={(e) => setQaSheet(e.target.checked)} />
                 <span>Import Sheet rows as Q&amp;A precedents</span>
               </label>
               <button type="submit" disabled={busy} className="btn btn-primary btn-sm">Sync Drive Target</button>
@@ -276,7 +320,21 @@ export default function KnowledgePage() {
               }}
             >
               <h4>Add Internal Source Document</h4>
-              <input className="input" value={docTitle} onChange={(e) => setDocTitle(e.target.value)} placeholder="Document title" required />
+              <div className="view-tabs" role="tablist" aria-label="Knowledge layers">
+          {['all', 'core', 'pulse'].map((l) => (
+            <button
+              key={l}
+              type="button"
+              role="tab"
+              aria-selected={layer === l}
+              className={`view-tab ${layer === l ? 'is-active' : ''}`}
+              onClick={() => setLayer(l)}
+            >
+              {l === 'all' ? 'All Layers' : (l === 'core' ? 'Core Canon' : 'Live Pulse')}
+            </button>
+          ))}
+        </div>
+        <input className="input" value={docTitle} onChange={(e) => setDocTitle(e.target.value)} placeholder="Document title" required />
               <select className="select" value={docCat} onChange={(e) => setDocCat(e.target.value)}>
                 {CATEGORIES.filter((c) => c !== 'all').map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
@@ -296,9 +354,37 @@ export default function KnowledgePage() {
               <select className="select" value={qCat} onChange={(e) => setQCat(e.target.value)}>
                 {CATEGORIES.filter((c) => c !== 'all').map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
-              <input className="input" value={qPrompt} onChange={(e) => setQPrompt(e.target.value)} placeholder="Question or clause topic" required />
+              <div className="view-tabs" role="tablist" aria-label="Knowledge layers">
+          {['all', 'core', 'pulse'].map((l) => (
+            <button
+              key={l}
+              type="button"
+              role="tab"
+              aria-selected={layer === l}
+              className={`view-tab ${layer === l ? 'is-active' : ''}`}
+              onClick={() => setLayer(l)}
+            >
+              {l === 'all' ? 'All Layers' : (l === 'core' ? 'Core Canon' : 'Live Pulse')}
+            </button>
+          ))}
+        </div>
+        <input className="input" value={qPrompt} onChange={(e) => setQPrompt(e.target.value)} placeholder="Question or clause topic" required />
               <textarea className="textarea" value={qAnswer} onChange={(e) => setQAnswer(e.target.value)} rows={2} placeholder="Approved answer" required />
-              <input className="input" value={qFallback} onChange={(e) => setQFallback(e.target.value)} placeholder="Optional fallback position" />
+              <div className="view-tabs" role="tablist" aria-label="Knowledge layers">
+          {['all', 'core', 'pulse'].map((l) => (
+            <button
+              key={l}
+              type="button"
+              role="tab"
+              aria-selected={layer === l}
+              className={`view-tab ${layer === l ? 'is-active' : ''}`}
+              onClick={() => setLayer(l)}
+            >
+              {l === 'all' ? 'All Layers' : (l === 'core' ? 'Core Canon' : 'Live Pulse')}
+            </button>
+          ))}
+        </div>
+        <input className="input" value={qFallback} onChange={(e) => setQFallback(e.target.value)} placeholder="Optional fallback position" />
               <button type="submit" disabled={busy} className="btn btn-secondary btn-sm">Save Precedent</button>
             </form>
           </div>
