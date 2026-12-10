@@ -7,10 +7,8 @@ import { useCopilot } from './CopilotContext.jsx';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Queue', match: (p) => p === '/' || p.startsWith('/matters') },
-  { href: '/obligations', label: 'Obligations', match: (p) => p.startsWith('/obligations') },
-  { href: '/knowledge', label: 'Knowledge', match: (p) => p.startsWith('/knowledge') },
-  { href: '/audit', label: 'Audit & Policies', match: (p) => p.startsWith('/audit') || p.startsWith('/policies') },
   { href: '/team', label: 'Team', match: (p) => p.startsWith('/team') },
+  { href: '/audit', label: 'Audit', match: (p) => p.startsWith('/audit') || p.startsWith('/obligations') || p.startsWith('/policies') || p.startsWith('/knowledge') },
   { href: '/settings', label: 'Settings', match: (p) => p.startsWith('/settings') },
 ];
 
@@ -50,7 +48,9 @@ export function NavShell({ children }) {
   const isBusy = Boolean(copilot?.missions?.length || copilot?.reply?.kind === 'thinking' || copilot?.reply?.kind === 'working');
   const displayName = actor?.displayName?.trim() || actor?.email || 'Counsel Team';
   const initial = displayName.charAt(0).toUpperCase() || 'L';
-  const awaitingCount = boot?.counts?.needsCounsel || 0;
+  const knowledgeDesk = boot?.addons?.knowledge_desk?.installed && boot?.addons?.knowledge_desk?.url
+    ? boot.addons.knowledge_desk
+    : null;
 
   return (
     <>
@@ -71,12 +71,6 @@ export function NavShell({ children }) {
           </nav>
 
           <div className="header-actions">
-            {awaitingCount > 0 && (
-              <Link href="/?view=needs_counsel" className="pill pill-busy" title="Matters awaiting counsel decision">
-                {awaitingCount} awaiting counsel
-              </Link>
-            )}
-
             {copilot && (
               <button
                 type="button"
@@ -89,6 +83,17 @@ export function NavShell({ children }) {
                 <span>Ask {agentName}</span>
                 {isBusy && <span className="copilot-live-dot" aria-label="Working" />}
               </button>
+            )}
+
+            {knowledgeDesk && (
+              <a
+                href={knowledgeDesk.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-ghost btn-sm"
+              >
+                Knowledge ↗
+              </a>
             )}
 
             {org?.agentDashboardUrl && (
@@ -116,10 +121,7 @@ export function NavShell({ children }) {
                   </div>
                 </div>
                 <Link href="/?view=mine">
-                  <span>My Matters</span>
-                </Link>
-                <Link href="/obligations">
-                  <span>Obligations &amp; Holds</span>
+                  <span>My Queue</span>
                 </Link>
                 <Link href="/team">
                   <span>Team</span>
@@ -140,12 +142,12 @@ export function NavShell({ children }) {
       <footer className="site-footer">
         <div className="shell">
           <span className="footer-copy">
-            Paraclete Legal Desk · {org?.intakeAddress || boot?.intake?.intakeAddress || '@legal'}
+            Paraclete Legal Desk
+            {org?.primaryDomain ? ` · ${org.primaryDomain}` : ''}
           </span>
           <Link href="/">Queue</Link>
-          <Link href="/obligations">Obligations</Link>
-          <Link href="/knowledge">Knowledge</Link>
-          <Link href="/audit">Audit &amp; Policies</Link>
+          <Link href="/team">Team</Link>
+          <Link href="/audit">Audit</Link>
           <Link href="/settings">Settings</Link>
         </div>
       </footer>

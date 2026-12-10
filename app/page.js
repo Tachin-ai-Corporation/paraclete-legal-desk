@@ -8,37 +8,37 @@ import {
   MATTER_TYPE_LABELS,
   formatAgoLong,
   hueFor,
+  isSignalTag,
   matterStatusMeta,
-  riskMeta,
+  tagLabel,
   visiblePolicyLabels,
 } from '@/lib/ui-labels.js';
 
 const VIEWS = [
-  { key: 'needs_counsel', label: 'Awaiting Counsel', status: 'needs_counsel,reopened', countKey: 'needs_counsel', isCount: 'status' },
-  { key: 'open', label: 'All Open', status: 'new,agent_preparing,needs_counsel,reopened', countKey: 'open', isCount: 'status' },
-  { key: 'preparing', label: 'Agent Preparing', status: 'new,agent_preparing', countKey: 'agent_preparing', isCount: 'status' },
+  { key: 'open', label: 'Open', status: 'new,agent_preparing,needs_counsel,reopened', countKey: 'open', isCount: 'status' },
   { key: 'mine', label: 'Mine', workQueue: 'mine', countKey: 'mine', isCount: 'wq' },
   { key: 'unassigned', label: 'Unassigned', workQueue: 'unassigned', countKey: 'unassigned', isCount: 'wq' },
-  { key: 'waiting', label: 'With Counterparty', status: 'counterparty_waiting', countKey: 'counterparty_waiting', isCount: 'status' },
+  { key: 'waiting', label: 'Waiting', status: 'counterparty_waiting', countKey: 'counterparty_waiting', isCount: 'status' },
+  { key: 'done', label: 'Done', status: 'executed_vault,closed', countKey: 'closed', isCount: 'status' },
   { key: 'quarantine', label: 'Quarantine', status: 'quarantine', countKey: 'quarantine', isCount: 'status', optional: true },
-  { key: 'closed', label: 'Closed & Vault', status: 'executed_vault,closed', countKey: 'closed', isCount: 'status' },
 ];
 
 const SORT_OPTIONS = [
-  { value: 'risk_aging', label: 'Sort: Highest risk first' },
   { value: 'aging_desc', label: 'Sort: Longest waiting' },
+  { value: 'external_aging_desc', label: 'Sort: Counterparty waiting first' },
   { value: 'recent', label: 'Sort: Newest activity' },
+  { value: 'risk_aging', label: 'Sort: Risk & priority' },
 ];
 
 export default function MattersQueuePage() {
   const router = useRouter();
   const [boot, setBoot] = useState(null);
   const [view, setView] = useState('open');
-  const [typeFilter, setTypeFilter] = useState('');
+  const [tagFilter, setTagFilter] = useState('');
   const [assigneeFilter, setAssigneeFilter] = useState('');
-  const [sort, setSort] = useState('risk_aging');
+  const [sort, setSort] = useState('aging_desc');
   const [search, setSearch] = useState('');
-  const [data, setData] = useState({ counts: {}, workQueues: {}, byAssignee: {}, matters: [], intakeAddress: '@legal' });
+  const [data, setData] = useState({ counts: {}, workQueues: {}, byAssignee: {}, tagCounts: {}, matters: [], intakeAddress: '@legal' });
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [busyId, setBusyId] = useState('');
@@ -50,16 +50,20 @@ export default function MattersQueuePage() {
     if (typeof window === 'undefined') return;
     const sp = new URLSearchParams(window.location.search);
     const v = sp.get('view');
+    const t = sp.get('tag');
+    const asg = sp.get('assignee');
     if (v && VIEWS.some((item) => item.key === v)) setView(v);
+    if (t) setTagFilter(t);
+    if (asg) setAssigneeFilter(asg);
   }, []);
 
   const loadMatters = useCallback(async () => {
     try {
-      const vObj = VIEWS.find((x) => x.key === view) || VIEWS[1];
+      const vObj = VIEWS.find((x) => x.key === view) || VIEWS[0];
       const sp = new URLSearchParams();
       if (vObj.status) sp.set('status', vObj.status);
       if (vObj.workQueue) sp.set('workQueue', vObj.workQueue);
-      if (typeFilter) sp.set('matterType', typeFilter);
+      if (tagFilter) sp.set('tag', tagFilter);
       if (assigneeFilter && !vObj.workQueue) sp.set('assignee', assigneeFilter);
       if (sort) sp.set('sort', sort);
       if (search.trim()) sp.set('q', search.trim());
@@ -78,6 +82,7 @@ export default function MattersQueuePage() {
           counts: mRes.counts || {},
           workQueues: mRes.workQueues || {},
           byAssignee: mRes.byAssignee || {},
+          tagCounts: mRes.tagCounts || {},
           matters: mRes.matters || [],
           intakeAddress: mRes.intakeAddress || bRes?.org?.intakeAddress || '@legal',
         });
@@ -87,7 +92,7 @@ export default function MattersQueuePage() {
     } finally {
       setLoading(false);
     }
-  }, [view, typeFilter, assigneeFilter, sort, search, boot]);
+  }, [view, tagFilter, assigneeFilter, sort, search, boot]);
 
   useEffect(() => {
     loadMatters();
@@ -100,12 +105,13 @@ export default function MattersQueuePage() {
     };
   }, [loadMatters]);
 
-  const currentViewObj = VIEWS.find((v) => v.key === view) || VIEWS[1];
+  const currentViewObj = VIEWS.find((v) => v.key === view) || VIEWS[0];
   useReportCopilotContext({
     page: 'queue',
-    label: `Unified @legal Queue · ${currentViewObj.label}`,
+    label: `Queue · ${currentViewObj.label}${tagFilter ? ` · #${tagFilter}` : ''}`,
     view,
-    typeFilter,
+    tagFilter,
+    assigneeFilter,
     sort,
     search: search.trim(),
   });
@@ -164,7 +170,8 @@ export default function MattersQueuePage() {
   const counts = data.counts || {};
   const wq = data.workQueues || {};
   const byAssignee = data.byAssignee || {};
-  const canEdit = boot?.actor?.role !== 'viewer';
+  const tagEntries = Object.entries(data.tagCounts || {}).sort((a, b) => b[1] - a[1]);
+  const canEdit = boot?.actor?.role === 'counsel' || boot?.actor?.role === 'admin';
   const visibleViews = VIEWS.filter((v) => !v.optional || (counts[v.countKey] || 0) > 0 || view === v.key);
   const agentName = boot?.org?.agentName || boot?.agentName || 'Legal Advisor';
 
@@ -172,9 +179,9 @@ export default function MattersQueuePage() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Unified @legal Queue</h1>
+          <h1>Queue</h1>
           <p>
-            Single intake: <code>{data.intakeAddress}</code> · {agentName} prepares ≥95% before counsel decision
+            {data.intakeAddress} · with {agentName} copilot
           </p>
         </div>
         <div className="row">
@@ -191,14 +198,14 @@ export default function MattersQueuePage() {
 
       {showCreate && (
         <form onSubmit={submitCreate} className="card stack">
-          <h3>Log New Legal Matter</h3>
+          <h3>Log Legal Matter</h3>
           <div className="field-row">
             <label className="field" style={{ flex: 2 }}>
               <span>Subject / Request Title</span>
               <input className="input" required placeholder="e.g. Acme Corp Mutual NDA Review" value={newForm.title} onChange={(e) => setNewForm({ ...newForm, title: e.target.value })} />
             </label>
             <label className="field">
-              <span>Matter Stream</span>
+              <span>Work Type Tag</span>
               <select className="select" value={newForm.matterType} onChange={(e) => setNewForm({ ...newForm, matterType: e.target.value })}>
                 {Object.entries(MATTER_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
@@ -229,7 +236,7 @@ export default function MattersQueuePage() {
       )}
 
       <div className="view-bar">
-        <div className="view-tabs" role="tablist" aria-label="Matter views">
+        <div className="view-tabs" role="tablist" aria-label="Queue views">
           {visibleViews.map((item) => {
             const countVal = item.isCount === 'wq' ? wq[item.countKey] : counts[item.countKey];
             return (
@@ -251,31 +258,21 @@ export default function MattersQueuePage() {
         <div className="row">
           <input
             className="input"
-            style={{ width: 210, minHeight: 32, padding: '4px 10px', fontSize: '0.84rem' }}
-            placeholder="Search matters, parties…"
+            style={{ width: 200, minHeight: 32, padding: '4px 10px', fontSize: '0.84rem' }}
+            placeholder="Search…"
             aria-label="Search matters"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <select
-            className="select select-compact"
-            style={{ width: 'auto' }}
-            aria-label="Filter by stream"
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-          >
-            <option value="">All Streams</option>
-            {Object.entries(MATTER_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
           {!currentViewObj.workQueue && (
             <select
               className="select select-compact"
               style={{ width: 'auto' }}
-              aria-label="Filter by counsel"
+              aria-label="Filter by owner"
               value={assigneeFilter}
               onChange={(e) => setAssigneeFilter(e.target.value)}
             >
-              <option value="">Counsel: Anyone</option>
+              <option value="">Owner: Anyone</option>
               <option value="me">Assigned to me ({wq.mine ?? 0})</option>
               <option value="unassigned">Unassigned ({wq.unassigned ?? 0})</option>
               {team.map((m) => (
@@ -299,6 +296,29 @@ export default function MattersQueuePage() {
         </div>
       </div>
 
+      {(tagEntries.length > 0 || tagFilter) && (
+        <div className="tag-bar" aria-label="Filter by work tag">
+          <button
+            type="button"
+            className={`tag-pill ${!tagFilter ? 'is-active' : ''}`}
+            onClick={() => setTagFilter('')}
+          >
+            All tags
+          </button>
+          {tagEntries.map(([slug, count]) => (
+            <button
+              key={slug}
+              type="button"
+              className={`tag-pill ${tagFilter === slug ? 'is-active' : ''}`}
+              onClick={() => setTagFilter((cur) => (cur === slug ? '' : slug))}
+            >
+              <span>#{tagLabel(slug)}</span>
+              <span className="tag-count">{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {error && (
         <div className="alert alert-danger">
           <div>{error}</div>
@@ -312,14 +332,14 @@ export default function MattersQueuePage() {
           <ul className="ticket-list">
             {data.matters.map((m) => {
               const st = matterStatusMeta(m);
-              const rk = riskMeta(m.riskLevel);
               const polLabels = visiblePolicyLabels(m.matchedPolicies);
-              const senderName = m.requester?.name || m.counterparty || m.requester?.email || 'Requester';
+              const senderName = m.requester?.name || m.counterparty || m.requester?.email || 'Counterparty';
               const ownerEmail = String(m.assigneeEmail || '').toLowerCase();
               const ownerFirst = (m.assignee?.name || ownerEmail.split('@')[0] || '').split(' ')[0];
+              const isInactive = m.status === 'closed' || m.status === 'executed_vault' || m.status === 'quarantine';
               const ageMs = Number(m.ageMs || 0);
-              const isInactive = m.status === 'closed' || m.status === 'executed_vault';
-              const ageClass = !isInactive && ageMs > 86_400_000
+              const lastScope = m.lastAction?.scope === 'internal' ? 'internal' : 'external';
+              const ageClass = !isInactive && lastScope === 'external' && ageMs > 86_400_000
                 ? 'age-overdue'
                 : (!isInactive && ageMs > 14_400_000 ? 'age-warn' : '');
               const href = `/matters/${encodeURIComponent(m.id)}`;
@@ -343,15 +363,11 @@ export default function MattersQueuePage() {
                         <span>·</span>
                         <span className="mono">{m.matterNumber}</span>
                         <span className={`pill ${st.pillClass}`}>{st.label}</span>
-                        <span className={`pill ${rk.pillClass}`}>{rk.label}</span>
-                        <span className="badge">{MATTER_TYPE_LABELS[m.matterType] || m.matterType}</span>
-                        {m.activeDraft && m.activeDraft.status !== 'sent' && (
-                          <span className="pill pill-busy">Draft ready</span>
-                        )}
-                        {(m.redlines?.length || 0) > 0 && (
-                          <span className="badge badgeWarn">{m.redlines.length} redline{m.redlines.length === 1 ? '' : 's'}</span>
-                        )}
-                        {m.isSimulation && <span className="badge">SIM</span>}
+                        {(m.allTags || []).slice(0, 4).map((t) => (
+                          <span key={t} className={`tag-chip ${isSignalTag(t) ? 'is-signal' : ''}`}>
+                            {tagLabel(t)}
+                          </span>
+                        ))}
                         {polLabels.map((lbl) => (
                           <span key={lbl} className="badge badgeWarn">{lbl}</span>
                         ))}
@@ -366,82 +382,119 @@ export default function MattersQueuePage() {
                   <div className="ticket-aging" title={m.lastActionAt ? new Date(m.lastActionAt).toLocaleString() : ''}>
                     <div className="ticket-aging-top">
                       <span className={`age-chip ${ageClass}`}>{formatAgoLong(ageMs)}</span>
-                      <span className={`scope-pill ${m.lastAction?.scope === 'external' ? 'scope-external' : 'scope-internal'}`}>
-                        {m.lastAction?.scope === 'external' ? 'External' : 'Internal'}
+                      <span className={`scope-pill ${lastScope === 'external' ? 'scope-external' : 'scope-internal'}`}>
+                        {lastScope === 'external' ? 'External' : 'Internal'}
                       </span>
                     </div>
-                    <span className="ticket-action-what">{m.lastAction?.label || 'Inbound request'}</span>
+                    <span className="ticket-action-what">{m.lastAction?.label || 'Inbound email'}</span>
                   </div>
 
                   <div className="ticket-actions">
-                    {canEdit && (
-                      <details className="owner-picker">
-                        <summary className={ownerEmail ? '' : 'is-unassigned'}>
-                          {ownerEmail ? (
-                            <>
-                              <span className="owner-dot" style={{ '--hue': hueFor(ownerEmail) }} aria-hidden="true">
-                                {ownerFirst.charAt(0).toUpperCase()}
-                              </span>
-                              <span>{ownerFirst}</span>
-                            </>
-                          ) : (
-                            <span>+ Assign</span>
-                          )}
-                        </summary>
-                        <div className="owner-menu">
-                          {boot?.actor?.email && ownerEmail !== boot.actor.email && (
+                    {canEdit ? (
+                      <>
+                        <details className="owner-picker">
+                          <summary className={ownerEmail ? '' : 'is-unassigned'}>
+                            {ownerEmail ? (
+                              <>
+                                <span className="owner-dot" style={{ '--hue': hueFor(ownerEmail) }} aria-hidden="true">
+                                  {ownerFirst.charAt(0).toUpperCase()}
+                                </span>
+                                <span>{ownerFirst}</span>
+                              </>
+                            ) : (
+                              <span>+ Assign</span>
+                            )}
+                          </summary>
+                          <div className="owner-menu">
+                            {boot?.actor?.email && ownerEmail !== boot.actor.email && (
+                              <button
+                                type="button"
+                                disabled={busyId === m.id}
+                                onClick={(e) => {
+                                  e.currentTarget.closest('details')?.removeAttribute('open');
+                                  patchMatter(m.id, { assigneeEmail: 'me' });
+                                }}
+                              >
+                                <span>Assign to me</span>
+                              </button>
+                            )}
+                            {team.map((tm) => (
+                              <button
+                                key={tm.email}
+                                type="button"
+                                className={ownerEmail === tm.email ? 'is-selected' : ''}
+                                disabled={busyId === m.id}
+                                onClick={(e) => {
+                                  e.currentTarget.closest('details')?.removeAttribute('open');
+                                  patchMatter(m.id, { assigneeEmail: tm.email });
+                                }}
+                              >
+                                <span>{tm.name}</span>
+                                {ownerEmail === tm.email && <span>✓</span>}
+                              </button>
+                            ))}
+                            {ownerEmail && (
+                              <button
+                                type="button"
+                                disabled={busyId === m.id}
+                                onClick={(e) => {
+                                  e.currentTarget.closest('details')?.removeAttribute('open');
+                                  patchMatter(m.id, { assigneeEmail: null });
+                                }}
+                              >
+                                <span className="muted">Unassign</span>
+                              </button>
+                            )}
+                          </div>
+                        </details>
+
+                        {m.status !== 'closed' && m.status !== 'executed_vault' ? (
+                          <>
                             <button
                               type="button"
+                              className="btn btn-secondary btn-xs"
                               disabled={busyId === m.id}
-                              onClick={(e) => {
-                                e.currentTarget.closest('details')?.removeAttribute('open');
-                                patchMatter(m.id, { assigneeEmail: 'me' });
-                              }}
+                              title="Mark done"
+                              onClick={() => patchMatter(m.id, { status: 'closed', resolution: 'completed' })}
                             >
-                              <span>Assign to me</span>
+                              ✓ Done
                             </button>
-                          )}
-                          {team.map((tm) => (
-                            <button
-                              key={tm.email}
-                              type="button"
-                              className={ownerEmail === tm.email ? 'is-selected' : ''}
-                              disabled={busyId === m.id}
-                              onClick={(e) => {
-                                e.currentTarget.closest('details')?.removeAttribute('open');
-                                patchMatter(m.id, { assigneeEmail: tm.email });
-                              }}
-                            >
-                              <span>{tm.name}</span>
-                              {ownerEmail === tm.email && <span>✓</span>}
-                            </button>
-                          ))}
-                          {ownerEmail && (
                             <button
                               type="button"
+                              className="btn btn-ghost btn-xs"
                               disabled={busyId === m.id}
-                              onClick={(e) => {
-                                e.currentTarget.closest('details')?.removeAttribute('open');
-                                patchMatter(m.id, { assigneeEmail: null });
-                              }}
+                              title="Close as no action needed"
+                              onClick={() => patchMatter(m.id, { status: 'closed', resolution: 'no_action_needed' })}
                             >
-                              <span className="muted">Unassign</span>
+                              No action
                             </button>
-                          )}
-                        </div>
-                      </details>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            disabled={busyId === m.id}
+                            onClick={() => patchMatter(m.id, { status: 'needs_counsel' })}
+                          >
+                            Reopen
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <span className="muted" style={{ fontSize: '0.82rem' }}>
+                        {m.assignee?.name || 'Unassigned'}
+                      </span>
                     )}
-                    <Link href={href} className="btn btn-secondary btn-xs">
-                      Review →
-                    </Link>
                   </div>
                 </li>
               );
             })}
           </ul>
         ) : (
-          <div className="empty-state">
-            No matters match <strong>{currentViewObj.label}</strong> right now.
+          <div className="empty">
+            <span className="orb" aria-hidden="true" />
+            <h2>All caught up</h2>
+            <p>No matters in this view. Switch tabs or click Sync @legal to check for new requests.</p>
           </div>
         )}
       </div>

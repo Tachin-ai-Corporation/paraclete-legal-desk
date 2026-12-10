@@ -9,22 +9,26 @@ export default function AuditPage() {
   const [boot, setBoot] = useState(null);
   const [events, setEvents] = useState([]);
   const [policies, setPolicies] = useState([]);
+  const [obligations, setObligations] = useState([]);
   const [kbDocs, setKbDocs] = useState([]);
   const [verify, setVerify] = useState(null);
   const [stats, setStats] = useState(null);
   const [filterAction, setFilterAction] = useState('');
   const [filterTag, setFilterTag] = useState('');
+  const [conflictQuery, setConflictQuery] = useState('');
+  const [conflictRes, setConflictRes] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     const sp = new URLSearchParams({ detail: 'compact', limit: '100' });
     if (filterAction.trim()) sp.set('actionPrefix', filterAction.trim());
     if (filterTag.trim()) sp.set('complianceTag', filterTag.trim());
-    const [bRes, eRes, sRes, pRes] = await Promise.all([
+    const [bRes, eRes, sRes, pRes, oRes] = await Promise.all([
       boot ? Promise.resolve(boot) : fetch('/api/v1/bootstrap').then((r) => (r.ok ? r.json() : null)),
       fetch(`/api/v1/audit/events?${sp.toString()}`).then((r) => (r.ok ? r.json() : null)),
       fetch('/api/v1/audit/stats?days=30').then((r) => (r.ok ? r.json() : null)),
       fetch('/api/v1/policies').then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/v1/obligations').then((r) => (r.ok ? r.json() : null)),
     ]);
     if (!boot && bRes) setBoot(bRes);
     if (eRes) setEvents(eRes.events || []);
@@ -33,6 +37,7 @@ export default function AuditPage() {
       setPolicies(pRes.policies || []);
       setKbDocs(pRes.kbDocs || []);
     }
+    if (oRes?.obligations) setObligations(oRes.obligations);
   }, [boot, filterAction, filterTag]);
 
   useEffect(() => {
@@ -41,7 +46,7 @@ export default function AuditPage() {
 
   useReportCopilotContext({
     page: 'audit',
-    label: 'Security, Policies & Audit',
+    label: 'Security, Holds & Audit',
     filterAction: filterAction.trim(),
     filterTag: filterTag.trim(),
   });
@@ -72,46 +77,49 @@ export default function AuditPage() {
     }
   }
 
+  async function checkHoldConflict(e) {
+    e.preventDefault();
+    if (!conflictQuery.trim()) return;
+    const res = await fetch(`/api/v1/obligations/conflicts?query=${encodeURIComponent(conflictQuery.trim())}`);
+    if (res.ok) setConflictRes(await res.json());
+  }
+
   return (
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Security, Policies &amp; Audit</h1>
-          <p>
-            Code-enforced counsel gates, synced playbook snapshots, and tamper-evident SHA-256 audit ledger.
-          </p>
+          <h1>Security &amp; Audit</h1>
+          <p>Compliance policy guardrails, litigation holds &amp; obligations, and tamper-evident activity ledger.</p>
         </div>
         <div className="row">
-          <a href="/api/v1/audit/events?format=csv&limit=250" className="btn btn-secondary btn-sm">
+          <button type="button" disabled={busy} className="btn btn-secondary" onClick={verifyChain}>
+            Verify integrity
+          </button>
+          <a href="/api/v1/audit/events?format=csv&limit=250" className="btn btn-primary">
             Export CSV
           </a>
-          <button type="button" disabled={busy} className="btn btn-primary btn-sm" onClick={verifyChain}>
-            Verify SHA-256 Hash Chain
-          </button>
         </div>
       </div>
 
       {verify && (
         <div className={`alert ${verify.verified ? 'alert-success' : 'alert-danger'}`}>
           <div>
-            {verify.verified
-              ? `Integrity Verified: ${verify.verifiedCount} event(s) across ${verify.days?.length || 0} day(s) intact.`
-              : `Hash Chain Failure: ${JSON.stringify(verify.failures)}`}
+            <strong>Integrity Check: {verify.verified ? 'Verified' : 'Tamper detected'}</strong> — {verify.verifiedCount} event(s) checked across {verify.days?.length || 0} day(s).
           </div>
         </div>
       )}
 
       <div className="card-flush">
         <div className="card-head">
-          <h3>Legal Governance Guardrails ({policies.length})</h3>
-          <span className="hint">{kbDocs.length} playbook snapshot(s)</span>
+          <h3>Compliance policies</h3>
+          <span className="hint">{policies.length} packs · {kbDocs.length} playbook snapshot(s)</span>
         </div>
         <table className="table">
           <thead>
             <tr>
               <th>Policy</th>
               <th>Framework</th>
-              <th>Gate</th>
+              <th>Review gate</th>
               <th>State</th>
             </tr>
           </thead>
@@ -123,16 +131,12 @@ export default function AuditPage() {
                   <div className="muted" style={{ fontSize: '0.8rem' }}>{p.description}</div>
                 </td>
                 <td><span className="badge">{p.framework}</span></td>
-                <td>
-                  {p.guardrails?.blockAutoReply !== false
-                    ? `${p.guardrails?.requireApproverRole || 'counsel'} approval required`
-                    : 'Advisory'}
-                </td>
+                <td>{p.guardrails?.blockAutoReply !== false ? `${p.guardrails?.requireApproverRole || 'counsel'} required` : 'Advisory'}</td>
                 <td>
                   <button
                     type="button"
                     disabled={!isAdmin || busy}
-                    className={`btn btn-xs ${p.enabled !== false ? 'btn-secondary' : 'btn-ghost'}`}
+                    className={`btn btn-sm ${p.enabled !== false ? 'badgeOk' : ''}`}
                     onClick={() => togglePolicy(p)}
                   >
                     {p.enabled !== false ? 'Enabled' : 'Disabled'}
@@ -144,29 +148,78 @@ export default function AuditPage() {
         </table>
       </div>
 
-      {kbDocs.length > 0 && (
-        <div className="card stack">
-          <h3>Synced Read-Only Playbook Snapshots ({kbDocs.length})</h3>
-          {kbDocs.map((d) => (
-            <div key={d.id} className="kb-hit-row">
-              <div className="between">
-                <a href={driveDocUrl(d.id)} target="_blank" rel="noopener noreferrer">
-                  <strong>{d.title}</strong> ↗
-                </a>
-                <span className="hint">{d.length} chars · Synced {d.syncedAt}</span>
+      <details className="disclosure">
+        <summary>
+          <span>Obligations &amp; litigation holds ({obligations.length})</span>
+          <span className="hint">Deadlines &amp; conflict check</span>
+        </summary>
+        <div className="disclosure-body stack">
+          <form onSubmit={checkHoldConflict} className="row" style={{ gap: 8 }}>
+            <input
+              className="input"
+              style={{ flex: '1 1 240px' }}
+              value={conflictQuery}
+              onChange={(e) => setConflictQuery(e.target.value)}
+              placeholder="Check custodian email or party against active litigation holds…"
+            />
+            <button type="submit" className="btn btn-secondary btn-sm">Check conflicts</button>
+          </form>
+          {conflictRes && (
+            <div className={`alert ${conflictRes.hasConflict ? 'alert-danger' : 'alert-success'}`}>
+              <div>
+                {conflictRes.hasConflict
+                  ? `Hold conflict: ${conflictRes.conflicts.length} active litigation hold(s) block disposal.`
+                  : 'No active litigation hold conflict matched.'}
               </div>
             </div>
-          ))}
+          )}
+          {obligations.length > 0 ? (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Title</th>
+                  <th>Kind</th>
+                  <th>Due / Notice</th>
+                  <th>Status</th>
+                  <th>Matter</th>
+                </tr>
+              </thead>
+              <tbody>
+                {obligations.map((o) => (
+                  <tr key={o.id}>
+                    <td><strong>{o.title}</strong></td>
+                    <td><span className={`pill ${o.kind === 'litigation_hold' ? 'pill-failed' : 'pill-cyan'}`}>{o.kind}</span></td>
+                    <td className="mono">{o.noticeDate || o.dueDate || '—'}</td>
+                    <td><span className={`pill ${o.status === 'hold_active' ? 'pill-failed' : 'pill-busy'}`}>{o.status}</span></td>
+                    <td>{o.matterId ? <Link href={`/matters/${encodeURIComponent(o.matterId)}`} className="link-btn">Open →</Link> : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="muted" style={{ fontSize: '0.86rem' }}>No obligations or holds recorded yet.</div>
+          )}
+          {kbDocs.length > 0 && (
+            <div className="stack-sm">
+              <span className="field-label">Synced Legal Playbook Docs</span>
+              {kbDocs.map((d) => (
+                <div key={d.id} className="between" style={{ fontSize: '0.84rem' }}>
+                  <a href={driveDocUrl(d.id)} target="_blank" rel="noopener noreferrer">{d.title} ↗</a>
+                  <span className="hint">{d.length} chars</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-      )}
+      </details>
 
       <div className="card-flush">
         <div className="card-head">
-          <h3>Activity Log ({stats?.totalEvents ?? events.length} events in 30d · {stats?.totalMatters ?? '—'} matters)</h3>
+          <h3>Activity log ({stats?.totalEvents ?? events.length} in 30d)</h3>
           <div className="row">
             <input
               className="input"
-              style={{ width: 190, minHeight: 32, padding: '4px 10px', fontSize: '0.84rem' }}
+              style={{ width: 180, minHeight: 32, padding: '4px 10px', fontSize: '0.84rem' }}
               placeholder="Filter action (matter., knowledge.)"
               value={filterAction}
               onChange={(e) => setFilterAction(e.target.value)}
@@ -187,7 +240,7 @@ export default function AuditPage() {
               <th>Event</th>
               <th>Actor</th>
               <th>Matter</th>
-              <th>Summary</th>
+              <th>Details</th>
             </tr>
           </thead>
           <tbody>

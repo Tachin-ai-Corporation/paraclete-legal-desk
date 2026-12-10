@@ -11,6 +11,7 @@ export async function GET(req) {
         status: sp.get('status') || '',
         workQueue: sp.get('workQueue') || '',
         matterType: sp.get('matterType') || '',
+        tag: sp.get('tag') || '',
         priority: sp.get('priority') || '',
         riskLevel: sp.get('riskLevel') || '',
         assignee: sp.get('assignee') || '',

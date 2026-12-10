@@ -40,6 +40,7 @@ export async function GET(req) {
           name: u.name || String(u.email || '').split('@')[0],
           role: u.role || 'counsel',
           title: u.title || '',
+          openAssignedCount: recentMatters.byAssignee?.[String(u.email || '').toLowerCase()] || 0,
         }))
         .filter((u) => u.email)
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -59,6 +60,7 @@ export async function GET(req) {
         agentName,
         intake,
         team: humanTeam,
+        byAssignee: recentMatters.byAssignee || {},
         policies: [...byId.values()],
         addons: addons || {},
         usersCount: humanTeam.length,

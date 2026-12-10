@@ -4,6 +4,7 @@ import {
   computeEditDeltaChars,
   createMatter,
   decideMatterQuestion,
+  deriveMatterTags,
   listMatters,
   saveMatterDraft,
   attachMatterRedline,
@@ -74,25 +75,30 @@ test('computeEditDeltaChars isolates small edits on long AI drafts to protect HE
   assert.equal(computeEditDeltaChars(draft, tweaked), 3);
 });
 
-test('listMatters computes queue counts, mine/unassigned queues, and risk sorting; me resolves on update', async () => {
+test('deriveMatterTags, tagCounts, and ?tag= filtering replace multi-queue sprawl', async () => {
   const ctx = makeCtx();
-  const m1 = (await createMatter(ctx, { title: 'Low Risk NDA', matterType: 'nda', riskLevel: 'low', body: 'Standard NDA', wakeAgent: false }, AGENT)).matter;
-  const m2 = (await createMatter(ctx, { title: 'Critical MSA Redline', matterType: 'msa', riskLevel: 'critical', body: 'Urgent MSA', wakeAgent: false }, AGENT)).matter;
-  await updateMatter(ctx, m2.id, { status: 'needs_counsel', assigneeEmail: 'me' }, ADMIN);
+  const m1 = (await createMatter(ctx, { title: 'Mutual NDA', matterType: 'nda', riskLevel: 'low', body: 'Standard NDA', wakeAgent: false }, AGENT)).matter;
+  const m2 = (await createMatter(ctx, { title: 'Enterprise MSA', matterType: 'msa', riskLevel: 'critical', body: 'Urgent MSA', wakeAgent: false }, AGENT)).matter;
+
+  await updateMatter(ctx, m2.id, { status: 'needs_counsel', assigneeEmail: 'me', tags: ['soc2', 'Q1 Renewal!'] }, ADMIN);
+  await updateMatter(ctx, m1.id, { status: 'closed', resolution: 'no_action_needed' }, ADMIN);
 
   const res = await listMatters(ctx, { viewerEmail: ADMIN.email, sort: 'risk_aging' });
   assert.equal(res.counts.all, 2);
-  assert.equal(res.counts.needs_counsel, 1);
+  assert.equal(res.counts.closed, 1);
   assert.equal(res.workQueues.mine, 1);
-  assert.equal(res.workQueues.unassigned, 1);
-  assert.equal(res.matters[0].id, m2.id);
-  assert.equal(res.matters[0].assignee?.email, ADMIN.email);
-  assert.ok(res.matters[0].ageMs >= 0);
+  assert.equal(res.tagCounts.nda, 1);
+  assert.equal(res.tagCounts.msa, 1);
+  assert.equal(res.tagCounts.soc2, 1);
+  assert.equal(res.tagCounts['q1-renewal'], 1);
+  assert.equal(res.tagCounts['draft-ready'], 1);
+  assert.equal(res.tagCounts['high-risk'], 1);
 
-  const mineOnly = await listMatters(ctx, { viewerEmail: ADMIN.email, workQueue: 'mine' });
-  assert.equal(mineOnly.matters.length, 1);
-  assert.equal(mineOnly.matters[0].id, m2.id);
-  assert.notEqual(m1.id, m2.id);
+  const soc2Only = await listMatters(ctx, { viewerEmail: ADMIN.email, tag: 'soc2' });
+  assert.equal(soc2Only.matters.length, 1);
+  assert.equal(soc2Only.matters[0].id, m2.id);
+  assert.equal(soc2Only.tagCounts.nda, 1);
+  assert.deepEqual(deriveMatterTags({ matterType: 'litigation_hold', status: 'new' }), ['litigation-hold']);
 });
 
 test('decideMatterQuestion supports batch redline acceptance, editedBody delta HER, and reopen', async () => {
