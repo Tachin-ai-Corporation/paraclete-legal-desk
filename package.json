@@ -1,6 +1,6 @@
 {
   "name": "paraclete-legal-desk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Unified @legal intake, counsel decision cockpit, obligations & litigation-hold registry, and tamper-evident audit add-on for Paraclete.",
   "license": "MIT",

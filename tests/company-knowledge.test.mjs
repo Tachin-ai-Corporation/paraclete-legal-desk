@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clearKnowledgeHubCache,
+  resolveKnowledgeDb,
   syncWorkspaceDriveTarget,
   searchCompanyKnowledge,
 } from '../lib/desk-core/company-knowledge.mjs';
@@ -163,4 +165,47 @@ test('decideMatterQuestion submits precedent candidate to Knowledge Desk Hub via
   assert.equal(posted[0].body.kind, 'precedent_candidate');
   assert.equal(posted[0].body.originApp, 'legal_desk');
   assert.deepEqual(posted[0].body.rawPayload.redactTerms, ['Northwind Prospect']);
+});
+
+test('resolveKnowledgeDb resolves config/addons hub_project and CRM knowledge-curator discovery', async () => {
+  clearKnowledgeHubCache();
+  try {
+    const store = new Map([
+      ['local:config/settings', {}],
+      ['local:config/addons', { knowledge_desk: { installed: true, hub_project: 'hub-addons-01' } }],
+      ['hub-crm-02:config/addons', { knowledge_desk: { installed: true, worker_url: 'https://kb-crm.example.com' } }],
+    ]);
+    const makeProjectDb = (pid) => ({
+      projectId: pid,
+      forProject(nextPid) { return makeProjectDb(nextPid); },
+      async read(p) { return store.get(`${pid}:${p}`) || null; },
+    });
+
+    // 1) Explicit hub_project from config/addons
+    const fromAddons = await resolveKnowledgeDb({
+      config: { projectId: 'local' },
+      defaultDb: makeProjectDb('local'),
+    });
+    assert.equal(fromAddons.projectId, 'hub-addons-01');
+    assert.equal(fromAddons.db.projectId, 'hub-addons-01');
+
+    // 2) Zero-config CRM fallback when neither settings nor config/addons names a Hub
+    store.set('local:config/addons', {});
+    const fromCrm = await resolveKnowledgeDb({
+      config: { projectId: 'local' },
+      defaultDb: makeProjectDb('local'),
+      getAccessToken: async () => 'oauth-tok',
+      fetch: async (url) => {
+        assert.match(String(url), /cloudresourcemanager\.googleapis\.com\/v3\/projects:search/);
+        return {
+          ok: true,
+          async json() { return { projects: [{ projectId: 'hub-crm-02', lifecycleState: 'ACTIVE' }] }; },
+        };
+      },
+    });
+    assert.equal(fromCrm.projectId, 'hub-crm-02');
+    assert.equal(fromCrm.db.projectId, 'hub-crm-02');
+  } finally {
+    clearKnowledgeHubCache();
+  }
 });
