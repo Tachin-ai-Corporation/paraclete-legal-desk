@@ -7,6 +7,7 @@ import { useReportCopilotContext } from '@/components/CopilotContext.jsx';
 import {
   MATTER_TYPE_LABELS,
   formatAgoLong,
+  formatMatterPreview,
   hueFor,
   isSignalTag,
   matterStatusMeta,
@@ -373,8 +374,10 @@ export default function MattersQueuePage() {
                         ))}
                       </div>
                       <span className="ticket-subject">{m.subject}</span>
-                      {(m.prepBundle?.executiveSummary || m.aiTriage?.summary || m.summary) && (
-                        <div className="ticket-snippet">{m.prepBundle?.executiveSummary || m.aiTriage?.summary || m.summary}</div>
+                      {(m.aiTriage?.summary || m.summary || m.prepBundle?.executiveSummary) && (
+                        <div className="ticket-snippet">
+                          {formatMatterPreview(m.aiTriage?.summary || m.summary || m.prepBundle?.executiveSummary)}
+                        </div>
                       )}
                     </Link>
                   </div>

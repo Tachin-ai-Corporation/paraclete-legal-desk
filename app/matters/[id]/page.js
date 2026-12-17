@@ -12,6 +12,7 @@ import {
   friendlyAuditAction,
   isSignalTag,
   matterStatusMeta,
+  playbookMeta,
   riskMeta,
   tagLabel,
   visiblePolicyLabels,
@@ -236,12 +237,16 @@ export default function MatterCockpitPage() {
   pushDoc('Review Memo', redlinePkg?.memoDoc);
   (m.driveDocIds || []).forEach((dId, i) => pushDoc(`Doc ${i + 1}`, dId));
 
+  const briefText = prep.executiveSummary || m.aiTriage?.summary || m.summary || '';
+  const hasReviewAidFooter = /review aid,\s*not legal advice/i.test(briefText.slice(-240));
+  const pbMeta = playbookMeta(prep.playbookStatus || m.playbookStatus);
+  const rkMeta = riskMeta(m.riskLevel);
+
   const hasPrepWork = Boolean(
     questions.length
     || redlines.length
     || docLinks.length
-    || m.aiTriage?.missingExhibits?.length
-    || prep.executiveSummary,
+    || m.aiTriage?.missingExhibits?.length,
   );
 
   return (
@@ -338,29 +343,66 @@ export default function MatterCockpitPage() {
 
       <div className="detail-grid">
         <div className="stack">
-          {interactions.map((it) => (
-            <div
-              key={it.id}
-              className={`msg-card ${it.kind === 'internal_note' ? 'msg-note' : (it.kind === 'outbound_reply' ? 'msg-out' : 'msg-in')}`}
-            >
-              <div className="between" style={{ marginBottom: 8 }}>
+          {briefText && (
+            <div className="card stack">
+              <div className="between">
                 <div className="row" style={{ gap: 8 }}>
-                  <strong>
-                    {it.kind === 'internal_note' ? 'Internal note' : (it.kind === 'outbound_reply' ? 'Reply' : 'Inbound')}
-                    {' · '}
-                    {it.fromEmail || it.authorEmail || 'system'}
-                  </strong>
-                  <span className={`scope-pill ${it.kind === 'inbound_email' ? 'scope-external' : 'scope-internal'}`}>
-                    {it.kind === 'inbound_email' ? 'External' : 'Internal'}
+                  <h3>Matter Summary</h3>
+                  <span className={`pill ${rkMeta.pillClass}`}>{rkMeta.label}</span>
+                  <span className={`pill ${pbMeta.pillClass}`}>{pbMeta.label}</span>
+                </div>
+                {docLinks.length > 0 && (
+                  <div className="row" style={{ gap: 6 }}>
+                    {docLinks.map((d) => (
+                      <a key={d.id} href={d.url} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-xs">
+                        {d.label} ↗
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <SafeMarkdown className="msg-md">{briefText}</SafeMarkdown>
+              {!hasReviewAidFooter && (
+                <p className="muted" style={{ fontSize: '0.78rem', margin: 0 }}>
+                  Review aid, not legal advice — items marked &ldquo;for counsel&rdquo; require a lawyer&apos;s decision.
+                </p>
+              )}
+            </div>
+          )}
+
+          {interactions.map((it) => {
+            const isInternal = it.kind === 'internal_note' || it.channel === 'proactive' || it.channel === 'internal';
+            const kindLabel = it.channel === 'proactive'
+              ? 'Proactive audit'
+              : (it.kind === 'internal_note' ? 'Internal note' : (it.kind === 'outbound_reply' ? 'Reply' : 'Inbound'));
+            return (
+              <div
+                key={it.id}
+                className={`msg-card ${it.kind === 'internal_note' ? 'msg-note' : (it.kind === 'outbound_reply' ? 'msg-out' : (isInternal ? 'msg-note' : 'msg-in'))}`}
+              >
+                <div className="between" style={{ marginBottom: 8 }}>
+                  <div className="row" style={{ gap: 8 }}>
+                    <strong>
+                      {kindLabel}
+                      {' · '}
+                      {it.fromEmail || it.authorEmail || 'system'}
+                    </strong>
+                    <span className={`scope-pill ${!isInternal && it.kind === 'inbound_email' ? 'scope-external' : 'scope-internal'}`}>
+                      {!isInternal && it.kind === 'inbound_email' ? 'External' : 'Internal'}
+                    </span>
+                  </div>
+                  <span className="muted" style={{ fontSize: '0.8rem' }}>
+                    {it.createdAt ? new Date(it.createdAt).toLocaleString() : ''}
                   </span>
                 </div>
-                <span className="muted" style={{ fontSize: '0.8rem' }}>
-                  {it.createdAt ? new Date(it.createdAt).toLocaleString() : ''}
-                </span>
+                {isInternal ? (
+                  <SafeMarkdown className="msg-md">{it.textBody || it.body || '(empty body)'}</SafeMarkdown>
+                ) : (
+                  <pre className="msg-body">{it.textBody || it.body || '(empty body)'}</pre>
+                )}
               </div>
-              <pre className="msg-body">{it.textBody || it.body || '(empty body)'}</pre>
-            </div>
-          ))}
+            );
+          })}
 
           {hasPrepWork && (
             <div className="card stack">
@@ -487,18 +529,6 @@ export default function MatterCockpitPage() {
                     );
                   })}
                 </div>
-              )}
-
-              {prep.executiveSummary && (
-                <details className="disclosure">
-                  <summary>
-                    <span>Full Legal Prep Summary</span>
-                    <span className="hint">{prep.playbookStatus || 'aligned'}</span>
-                  </summary>
-                  <div className="disclosure-body">
-                    <SafeMarkdown>{prep.executiveSummary}</SafeMarkdown>
-                  </div>
-                </details>
               )}
             </div>
           )}

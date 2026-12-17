@@ -6,10 +6,12 @@ import {
   decideMatterQuestion,
   deriveMatterTags,
   listMatters,
+  recordMatterTriage,
   saveMatterDraft,
   attachMatterRedline,
   updateMatter,
 } from '../lib/legal/matters.mjs';
+import { formatMatterPreview, visiblePolicyLabels } from '../lib/ui-labels.js';
 
 function makeMemDb() {
   const store = new Map();
@@ -133,4 +135,54 @@ test('decideMatterQuestion supports batch redline acceptance, editedBody delta H
 
   const reopened = await decideMatterQuestion(ctx, mId, { decision: 'reopen' }, ADMIN);
   assert.equal(reopened.matter.status, 'needs_counsel');
+});
+
+test('formatMatterPreview strips review-aid boilerplate and markdown while preserving currency figures', () => {
+  const raw = '*A review aid, not legal advice. Items marked "for counsel" need a lawyer\'s decision.*\n\n### Bottom Line\nSecond installment of **$225,000** is due 30 days after execution per [Bridge Amendment](https://docs.google.com/document/d/doc1).';
+  const preview = formatMatterPreview(raw, 200);
+  assert.equal(preview.includes('A review aid'), false);
+  assert.equal(preview.includes('###'), false);
+  assert.equal(preview.includes('https://'), false);
+  assert.ok(preview.startsWith('Bottom Line Second installment of $225,000'));
+  assert.ok(preview.includes('Bridge Amendment'));
+
+  assert.deepEqual(
+    visiblePolicyLabels(['pol_commercial_redline', 'pol_no_autonomous_commitment', 'pol_ai_hitl']),
+    ['Commercial Redline Gate', 'Counsel Approval Gate'],
+  );
+});
+
+test('createMatter and recordMatterTriage preserve distinct short summary, Markdown Counsel Brief, tags, and driveDocIds', async () => {
+  const ctx = makeCtx();
+  const created = await createMatter(ctx, {
+    title: 'Wellstar Bridge Amendment Installment Review',
+    matterType: 'msa',
+    priority: 'high',
+    summary: 'Unsigned bridge amendment sets a $225,000 second installment due 30 days after signing.',
+    body: 'Proactive Drive audit finding.',
+    tags: ['MSA', 'Renewal'],
+    driveDocIds: ['doc_wellstar_1'],
+    intakeChannel: 'proactive',
+    wakeAgent: false,
+  }, AGENT);
+
+  assert.deepEqual(created.matter.tags, ['msa', 'renewal']);
+  assert.deepEqual(created.matter.driveDocIds, ['doc_wellstar_1']);
+  const interactions = await ctx.db.listCollection('interactions');
+  assert.equal(interactions[0].kind, 'internal_note');
+  assert.equal(interactions[0].channel, 'proactive');
+
+  const triaged = await recordMatterTriage(ctx, created.matter.id, {
+    matterType: 'msa',
+    priority: 'high',
+    riskLevel: 'medium',
+    summary: 'Unsigned bridge amendment sets a $225,000 second installment due 30 days after signing.',
+    executiveSummary: '### Bottom Line\nInstallment is **$225,000**.\n\n*Review aid, not legal advice.*',
+    tags: ['redlines'],
+    playbookStatus: 'escalate_counsel',
+  }, AGENT);
+
+  assert.equal(triaged.matter.summary, 'Unsigned bridge amendment sets a $225,000 second installment due 30 days after signing.');
+  assert.equal(triaged.matter.prepBundle.executiveSummary, '### Bottom Line\nInstallment is **$225,000**.\n\n*Review aid, not legal advice.*');
+  assert.deepEqual(triaged.matter.tags, ['msa', 'renewal', 'redlines']);
 });

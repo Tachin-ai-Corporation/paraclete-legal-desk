@@ -1152,6 +1152,33 @@ main {
   overflow-wrap: anywhere;
 }
 
+.msg-md {
+  font-size: 0.92rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.msg-md > :first-child {
+  margin-top: 0;
+}
+
+.msg-md > :last-child {
+  margin-bottom: 0;
+}
+
+.msg-md h2,
+.msg-md h3,
+.msg-md h4 {
+  margin: 14px 0 6px;
+  font-size: 0.96rem;
+}
+
+.msg-md ul,
+.msg-md ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
 .draft-box {
   padding: 12px 14px;
   border: 1px solid var(--border);
