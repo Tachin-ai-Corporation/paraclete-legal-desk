@@ -13,6 +13,8 @@ export async function GET(req) {
         status: sp.get('status') || '',
         days: sp.get('days') ? Number(sp.get('days')) : null,
         q: sp.get('q') || '',
+        excludeClosedMatters: sp.get('excludeClosedMatters') === 'true',
+        includeClosedMatters: sp.get('includeClosedMatters') === 'true',
       });
     },
   });

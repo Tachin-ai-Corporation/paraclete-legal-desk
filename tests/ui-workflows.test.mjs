@@ -12,6 +12,7 @@ import {
   updateMatter,
 } from '../lib/legal/matters.mjs';
 import { formatMatterPreview, visiblePolicyLabels } from '../lib/ui-labels.js';
+import { listObligations, upsertObligation } from '../lib/legal/obligations.mjs';
 
 function makeMemDb() {
   const store = new Map();
@@ -34,6 +35,10 @@ function makeMemDb() {
     },
     async updateIfUnmodified(path, data) {
       return this.write(path, data);
+    },
+    async patchFields(path, fields) {
+      const cur = store.get(path) || {};
+      return this.write(path, { ...cur, ...structuredClone(fields) });
     },
     async remove(path) {
       store.delete(path);
@@ -185,4 +190,60 @@ test('createMatter and recordMatterTriage preserve distinct short summary, Markd
   assert.equal(triaged.matter.summary, 'Unsigned bridge amendment sets a $225,000 second installment due 30 days after signing.');
   assert.equal(triaged.matter.prepBundle.executiveSummary, '### Bottom Line\nInstallment is **$225,000**.\n\n*Review aid, not legal advice.*');
   assert.deepEqual(triaged.matter.tags, ['msa', 'renewal', 'redlines']);
+});
+
+test('closing a matter as no_action_needed or duplicate auto-waives active obligations while preserving active litigation holds', async () => {
+  const ctx = makeCtx();
+  const soonIso = new Date(ctx.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+
+  const dismissed = await createMatter(ctx, { title: 'Dismissed Matter', matterType: 'msa', wakeAgent: false }, AGENT);
+  const completed = await createMatter(ctx, { title: 'Completed Matter', matterType: 'msa', wakeAgent: false }, AGENT);
+  const dup = await createMatter(ctx, { title: 'Duplicate Matter', matterType: 'msa', wakeAgent: false }, AGENT);
+  const open = await createMatter(ctx, { title: 'Open Matter', matterType: 'msa', wakeAgent: false }, AGENT);
+
+  const oDismissedActive = (await upsertObligation(ctx, { matterId: dismissed.matter.id, title: 'Payment SLA', kind: 'obligation', dueDate: soonIso }, AGENT)).obligation;
+  const oDismissedHold = (await upsertObligation(ctx, { matterId: dismissed.matter.id, title: 'Litigation Hold', kind: 'litigation_hold', dueDate: soonIso }, AGENT)).obligation;
+  const oCompleted = (await upsertObligation(ctx, { matterId: completed.matter.id, title: 'Completed Survival Obligation', kind: 'obligation', dueDate: soonIso }, AGENT)).obligation;
+  const oDupUpcoming = (await upsertObligation(ctx, { matterId: dup.matter.id, title: 'Dup Renewal Notice', kind: 'renewal', status: 'upcoming', dueDate: soonIso }, AGENT)).obligation;
+  const oOpen = (await upsertObligation(ctx, { matterId: open.matter.id, title: 'Open Notice', kind: 'renewal', dueDate: soonIso }, AGENT)).obligation;
+
+  // Before close, listObligations enriches with parent matter metadata.
+  const pre = await listObligations(ctx, { days: 90 });
+  assert.equal(pre.obligations.length, 5);
+  assert.equal(pre.obligations.find((o) => o.id === oDismissedActive.id).matterNumber, dismissed.matter.matterNumber);
+
+  // Closing as completed preserves contractual obligations.
+  const compRes = await updateMatter(ctx, completed.matter.id, { status: 'closed', resolution: 'completed' }, ADMIN);
+  assert.equal(compRes.waivedObligationIds, undefined);
+  assert.equal((await ctx.db.read(`obligations/${oCompleted.id}`)).status, 'active');
+
+  // Closing as no_action_needed waives active/upcoming non-hold obligations and keeps active litigation holds.
+  const disRes = await updateMatter(ctx, dismissed.matter.id, { status: 'closed', resolution: 'no_action_needed' }, ADMIN);
+  assert.deepEqual(disRes.waivedObligationIds, [oDismissedActive.id]);
+  const updatedDismissedObl = await ctx.db.read(`obligations/${oDismissedActive.id}`);
+  assert.equal(updatedDismissedObl.status, 'waived');
+  assert.ok(updatedDismissedObl.notes.includes('Auto-waived'));
+  assert.equal((await ctx.db.read(`obligations/${oDismissedHold.id}`)).status, 'hold_active');
+
+  // Closing via decideMatterQuestion as duplicate waives upcoming obligations too.
+  const dupRes = await decideMatterQuestion(ctx, dup.matter.id, { decision: 'close', resolution: 'duplicate' }, ADMIN);
+  assert.deepEqual(dupRes.waivedObligationIds, [oDupUpcoming.id]);
+  assert.equal((await ctx.db.read(`obligations/${oDupUpcoming.id}`)).status, 'waived');
+
+  // Simulate an older dismissed-matter obligation that is still marked active:
+  // days: 90 and excludeClosedMatters: true must hide it while preserving active holds & open matters.
+  await ctx.db.patchFields(`obligations/${oDismissedActive.id}`, { status: 'active' });
+  const daysFiltered = await listObligations(ctx, { days: 90 });
+  const ids90 = daysFiltered.obligations.map((o) => o.id);
+  assert.equal(ids90.includes(oDismissedActive.id), false);
+  assert.equal(ids90.includes(oDismissedHold.id), true);
+  assert.equal(ids90.includes(oCompleted.id), true);
+  assert.equal(ids90.includes(oOpen.id), true);
+
+  const incl = await listObligations(ctx, { days: 90, includeClosedMatters: true });
+  assert.equal(incl.obligations.some((o) => o.id === oDismissedActive.id), true);
+
+  const exclAll = await listObligations(ctx, { excludeClosedMatters: true });
+  assert.equal(exclAll.obligations.some((o) => o.id === oDismissedActive.id), false);
+  assert.equal(exclAll.obligations.some((o) => o.id === oDismissedHold.id), true);
 });
